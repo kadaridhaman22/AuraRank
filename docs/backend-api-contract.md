@@ -1,0 +1,54 @@
+# AuraRank Backend RPC Contract (For `packages/core` & `apps/mobile`)
+
+All progression writes go strictly through Supabase `supabase.rpc(...)` calls. Never perform direct `INSERT`/`UPDATE`/`DELETE` on progression tables (`profiles`, `workouts`, `workout_sets`, `user_characters`, `xp_transactions`, `user_quests`, `user_achievements`).
+
+## 1. `initialize_profile`
+Call once after initial sign-up onboarding.
+- **Params:**
+  - `p_username: string` (`^[a-zA-Z0-9_]{3,24}$`)
+  - `p_starter_character_slug?: 'kairo-vanguard' | 'ren-striker' | 'aria-sage'`
+  - `p_timezone?: string` (default `'Asia/Kolkata'`)
+  - `p_weekly_target?: number` (`1..7`, default `3`)
+  - `p_experience_level?: 'beginner' | 'intermediate' | 'advanced'`
+  - `p_primary_goal?: 'strength' | 'hypertrophy' | 'fat_loss' | 'endurance' | 'general_fitness'`
+  - `p_training_environment?: 'gym' | 'home' | 'both'`
+  - `p_bodyweight_kg?: number | null`
+  - `p_height_cm?: number | null`
+- **Returns:** `{ status: 'initialized' | 'already_initialized', active_character_id?: string }`
+
+## 2. `update_profile_settings`
+- **Params:** Any subset of `p_weekly_target`, `p_bodyweight_kg`, `p_timezone` (30-day cooldown), `p_active_character_id`, `p_experience_level`, `p_primary_goal`, `p_training_environment`, `p_height_cm`.
+- **Returns:** `{ status: 'updated' }`
+
+## 3. `sync_active_quests`
+Call when opening Home / Quests screen to initialize today's daily and this week's weekly quests.
+- **Params:** None
+- **Returns:** Array of `{ user_quest_id, quest_id, slug, cadence, title, description, rule_type, target_value, progress_value, reward_account_xp, reward_shards, period_key, completed_at, claimed_at }`
+
+## 4. `complete_workout`
+Atomic workout save + anti-cheat + XP + PRs + streaks + quests + achievements.
+- **Params:**
+  - `p_idempotency_key: string` (client UUID generated once per completed workout)
+  - `p_title: string`
+  - `p_started_at: string` (ISO-8601 UTC)
+  - `p_ended_at: string` (ISO-8601 UTC)
+  - `p_template_id?: string | null`
+  - `p_sets: Array<{ exercise_id: string; reps?: number | null; weight_kg?: number; duration_seconds?: number | null; is_warmup?: boolean }>`
+- **Returns:**
+  `{ status: 'completed' | 'idempotent_replay', workout_id, xp_awarded, char_xp_gained?, validation_status, account_xp?, account_level, rank_tier, char_level?, prs_hit?, streak_weeks, achievements_unlocked? }`
+
+## 5. `claim_quest`
+- **Params:** `{ p_user_quest_id: string }`
+- **Returns:** `{ status: 'claimed' | 'already_claimed', reward_account_xp?, reward_shards?, account_level?, rank_tier? }`
+
+## 6. `claim_achievement`
+- **Params:** `{ p_user_achievement_id: string }`
+- **Returns:** `{ status: 'claimed' | 'already_claimed', reward_account_xp?, reward_shards?, account_level?, rank_tier? }`
+
+## 7. `train_character_with_shards`
+- **Params:** `{ p_user_character_id: string, p_shards: number (1..500), p_idempotency_key: string }`
+- **Returns:** `{ status: 'trained' | 'idempotent_replay', shards_spent?, char_xp_gained?, char_xp, char_level, remaining_shards? }`
+
+## 8. `evolve_character`
+- **Params:** `{ p_user_character_id: string }`
+- **Returns:** `{ status: 'evolved', new_stage, stage_title, asset_key }`

@@ -1,0 +1,13 @@
+{
+  "name": "aurarank",
+  "private": true,
+  "scripts": {
+    "mobile": "pnpm --filter @aurarank/mobile start",
+    "android": "pnpm --filter @aurarank/mobile android",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
