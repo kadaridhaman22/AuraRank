@@ -80,6 +80,36 @@ describe('Workout session state transitions & persistence', () => {
     expect(session.status).toBe('active');
     // At +8m, active time should be 2m + 1m = 180s (not 8m!)
     expect(getElapsedActiveSeconds(session, t0 + 480_000)).toBe(180);
+
+    // Log a completed set so buildCompleteWorkoutPayload freezes split timing accurately
+    session = addExerciseToSession(session, pushUp);
+    const block = session.exercises[0];
+    session = updateSetInExercise(session, block.id, block.sets[0].id, {
+      reps: 12,
+      completed: true,
+    });
+
+    const payload = buildCompleteWorkoutPayload(session, t0 + 480_000);
+    expect(payload.p_active_seconds).toBe(180);
+    expect(payload.p_paused_seconds).toBe(300);
+    expect(payload.p_active_seconds + payload.p_paused_seconds).toBe(480);
+
+    // Active time < 60s must be rejected even if total wall-clock duration >= 60s
+    let shortActiveSession = createActiveWorkoutSession({
+      idempotencyKey: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      title: 'Mostly Paused',
+      nowMs: t0,
+    });
+    shortActiveSession = addExerciseToSession(shortActiveSession, pushUp);
+    const shortBlock = shortActiveSession.exercises[0];
+    shortActiveSession = updateSetInExercise(shortActiveSession, shortBlock.id, shortBlock.sets[0].id, {
+      reps: 8,
+      completed: true,
+    });
+    shortActiveSession = pauseWorkoutSession(shortActiveSession, t0 + 45_000);
+    expect(() => buildCompleteWorkoutPayload(shortActiveSession, t0 + 180_000)).toThrow(
+      'at least 1 minute of active time',
+    );
   });
 
   it('supports adding/removing exercises & sets, 0 kg bodyweight, timed sets, and warmups', () => {
@@ -248,5 +278,63 @@ describe('Workout session state transitions & persistence', () => {
 
     // Cleared only after confirmed backend completion
     expect(await loadActiveWorkoutSession(storage)).toBeNull();
+  });
+
+  it('isolates saved sessions by ownerUserId while letting the owner resume after signing back in', async () => {
+    const storage = createMemoryStorage();
+    const userA = '11111111-1111-4111-8111-111111111111';
+    const userB = '22222222-2222-4222-8222-222222222222';
+    const t0 = 1_700_000_000_000;
+
+    let sessionA = createActiveWorkoutSession({
+      ownerUserId: userA,
+      idempotencyKey: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      title: 'User A Push',
+      nowMs: t0,
+    });
+    sessionA = addExerciseToSession(sessionA, pushUp);
+    sessionA = pauseWorkoutSession(sessionA, t0 + 120_000);
+    await saveActiveWorkoutSession(storage, sessionA, userA);
+
+    // User B signs in on the same device: must NOT see User A's session
+    expect(await loadActiveWorkoutSession(storage, userB)).toBeNull();
+
+    // User A signs back in: resumes User A's paused session cleanly
+    const resumedA = await loadActiveWorkoutSession(storage, userA);
+    expect(resumedA).not.toBeNull();
+    expect(resumedA?.ownerUserId).toBe(userA);
+    expect(resumedA?.title).toBe('User A Push');
+
+    // Cross-user submission is rejected even if a session object is passed manually
+    await expect(
+      submitActiveWorkout({
+        session: sessionA,
+        storage,
+        submitRpc: vi.fn(),
+        ownerUserId: userB,
+        nowMs: t0 + 300_000,
+      }),
+    ).rejects.toThrow('different account');
+  });
+
+  it('rejects workouts whose wall-clock duration exceeds the 4-hour server cap', () => {
+    const t0 = 1_700_000_000_000;
+    let session = createActiveWorkoutSession({
+      idempotencyKey: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      title: 'Overlong Session',
+      nowMs: t0,
+    });
+    session = addExerciseToSession(session, pushUp);
+    const block = session.exercises[0];
+    session = updateSetInExercise(session, block.id, block.sets[0].id, {
+      reps: 10,
+      completed: true,
+    });
+    session = pauseWorkoutSession(session, t0 + 1_200_000);
+
+    // 4h 30m wall time -> must reject before freezing/submitting
+    expect(() => buildCompleteWorkoutPayload(session, t0 + 16_200_000)).toThrow(
+      '4 hours total duration',
+    );
   });
 });

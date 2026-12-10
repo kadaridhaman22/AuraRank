@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
+  evaluateStartingRank,
+  getHeroRankSystem,
+  GYM_SPLIT_PRESETS,
   InitializeProfileRequestSchema,
   type ExperienceLevel,
   type PrimaryGoal,
@@ -11,17 +14,19 @@ import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { SystemButton } from '@/src/components/SystemButton';
 import { SystemCard } from '@/src/components/SystemCard';
 import { SystemInput } from '@/src/components/SystemInput';
-import { SystemTag } from '@/src/components/SystemBadge';
+import { RankBadge, SystemTag } from '@/src/components/SystemBadge';
+import { CharacterArtwork } from '@/src/features/characters/CharacterArtwork';
 import {
   ENVIRONMENT_OPTIONS,
   EXPERIENCE_OPTIONS,
   GOAL_OPTIONS,
   STARTER_CHARACTERS,
 } from '@/src/features/onboarding/constants';
+import { persistStrengthAssessment } from '@/src/features/ranking/rankingStorage';
 import { initializeProfile } from '@/src/services/supabase/api';
 import { useAuth } from '@/src/hooks/useAuthSession';
 import { colors, radii, spacing, typography } from '@/src/theme/tokens';
-import { getDeviceTimezone } from '@/src/utilities/format';
+import { capitalizeLabel, getDeviceTimezone } from '@/src/utilities/format';
 
 function ChipGroup<T extends string>({
   label,
@@ -58,7 +63,7 @@ function ChipGroup<T extends string>({
 }
 
 export function OnboardingForm() {
-  const { refreshProfile, signOut } = useAuth();
+  const { session, refreshProfile, signOut } = useAuth();
   const [username, setUsername] = useState('');
   const [experience, setExperience] = useState<ExperienceLevel>('beginner');
   const [goal, setGoal] = useState<PrimaryGoal>('general_fitness');
@@ -66,14 +71,28 @@ export function OnboardingForm() {
   const [weeklyTarget, setWeeklyTarget] = useState<number>(3);
   const [starterSlug, setStarterSlug] = useState<StarterCharacterSlug>('kairo-vanguard');
   const [bodyweight, setBodyweight] = useState('');
+  const [ageText, setAgeText] = useState('22');
   const [height, setHeight] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const startingPreview = useMemo(() => {
+    const rawBw = bodyweight.trim() ? Number(bodyweight.trim()) : 70;
+    const rawAge = ageText.trim() ? Number(ageText.trim()) : 22;
+    const safeBw = Number.isFinite(rawBw) && rawBw >= 25 && rawBw <= 350 ? rawBw : 70;
+    const safeAge = Number.isFinite(rawAge) && rawAge >= 13 && rawAge <= 99 ? Math.round(rawAge) : 22;
+    return evaluateStartingRank({
+      experienceLevel: experience,
+      bodyweightKg: safeBw,
+      age: safeAge,
+    });
+  }, [ageText, bodyweight, experience]);
 
   const handleSubmit = async () => {
     setError(null);
     const parsedBw = bodyweight.trim() ? Number(bodyweight.trim()) : null;
     const parsedHt = height.trim() ? Number(height.trim()) : null;
+    const parsedAge = ageText.trim() ? Number(ageText.trim()) : 22;
 
     if (parsedBw !== null && Number.isNaN(parsedBw)) {
       setError('Bodyweight must be a valid number in kg.');
@@ -81,6 +100,10 @@ export function OnboardingForm() {
     }
     if (parsedHt !== null && Number.isNaN(parsedHt)) {
       setError('Height must be a valid number in cm.');
+      return;
+    }
+    if (!Number.isFinite(parsedAge) || parsedAge < 13 || parsedAge > 99) {
+      setError('Age must be between 13 and 99 years.');
       return;
     }
 
@@ -104,6 +127,17 @@ export function OnboardingForm() {
     setSubmitting(true);
     try {
       await initializeProfile(validation.data);
+      if (session?.user.id && parsedBw !== null) {
+        await persistStrengthAssessment(session.user.id, {
+          experienceLevel: experience,
+          bodyweightKg: parsedBw,
+          age: Math.round(parsedAge),
+          splitPreset: 'ppl',
+          splitSchedule: GYM_SPLIT_PRESETS.ppl.schedule,
+          prs: {},
+          activeCharacterSlug: starterSlug,
+        }).catch(() => {});
+      }
       await refreshProfile();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to register hunter profile.');
@@ -173,28 +207,51 @@ export function OnboardingForm() {
       </SystemCard>
 
       <SystemCard>
-        <Text style={styles.groupLabel}>Select Starter Companion</Text>
-        {STARTER_CHARACTERS.map((char) => {
-          const active = char.slug === starterSlug;
-          return (
-            <Pressable
-              key={char.slug}
-              onPress={() => setStarterSlug(char.slug)}
-              style={[styles.charOption, active && styles.charOptionActive]}
-            >
-              <View style={styles.charHeader}>
-                <Text style={styles.charName}>{char.name}</Text>
-                <SystemTag label={char.archetype} tone={active ? 'crimson' : 'neutral'} />
-              </View>
-              <Text style={styles.charBonus}>{char.bonus}</Text>
-              <Text style={styles.charLore}>{char.lore}</Text>
-            </Pressable>
-          );
-        })}
+        <View style={styles.characterHeading}>
+          <Text style={styles.groupLabel}>Select Starter Companion</Text>
+          <SystemTag label="5 MALE · 5 FEMALE" tone="amber" />
+        </View>
+        <View style={styles.characterGrid}>
+          {STARTER_CHARACTERS.map((char) => {
+            const active = char.slug === starterSlug;
+            const starterStage = char.stages[0];
+            return (
+              <Pressable
+                key={char.slug}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: active }}
+                onPress={() => setStarterSlug(char.slug)}
+                style={[styles.charOption, active && styles.charOptionActive]}
+              >
+                <CharacterArtwork
+                  characterName={char.name}
+                  stageNumber={starterStage.stageNumber}
+                  stageTitle={starterStage.title}
+                  assetKey={starterStage.assetKey}
+                />
+                <View style={styles.charHeader}>
+                  <Text style={styles.charName}>{char.name}</Text>
+                  <SystemTag label={char.gender.toUpperCase()} tone={active ? 'crimson' : 'neutral'} />
+                </View>
+                <Text style={styles.charBonus}>
+                  {capitalizeLabel(char.archetype)} · +{char.focusBonus.charXpBonusPct}%{' '}
+                  {capitalizeLabel(char.focusBonus.category)} XP
+                </Text>
+                <Text style={styles.charLore}>
+                  {getHeroRankSystem(char.slug).inspirationTag}
+                </Text>
+                <Text style={styles.charLore}>{char.lore}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </SystemCard>
 
       <SystemCard>
-        <Text style={styles.groupLabel}>Optional Biometrics (Strictly Private)</Text>
+        <View style={styles.characterHeading}>
+          <Text style={styles.groupLabel}>Bodyweight, Age & Starting Rank</Text>
+          <RankBadge tier={startingPreview.startingRankTier} />
+        </View>
         <View style={styles.metricsRow}>
           <View style={styles.metricCol}>
             <SystemInput
@@ -207,6 +264,15 @@ export function OnboardingForm() {
           </View>
           <View style={styles.metricCol}>
             <SystemInput
+              label="Age (Years)"
+              value={ageText}
+              onChangeText={setAgeText}
+              keyboardType="number-pad"
+              placeholder="22"
+            />
+          </View>
+          <View style={styles.metricCol}>
+            <SystemInput
               label="Height (cm)"
               value={height}
               onChangeText={setHeight}
@@ -215,6 +281,8 @@ export function OnboardingForm() {
             />
           </View>
         </View>
+        <Text style={styles.charBonus}>{startingPreview.startingRankLabel}</Text>
+        <Text style={styles.charLore}>{startingPreview.experienceNote}</Text>
       </SystemCard>
 
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -260,8 +328,19 @@ const styles = StyleSheet.create({
   },
   chipText: { ...typography.caption, color: colors.textSecondary, fontWeight: '700' },
   chipTextActive: { color: colors.textPrimary },
+  characterHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    flexWrap: 'wrap',
+  },
+  characterGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   charOption: {
-    padding: spacing.md,
+    flexBasis: '48%',
+    flexGrow: 1,
+    minWidth: 145,
+    padding: spacing.sm,
     borderRadius: radii.md,
     backgroundColor: colors.bgPrimary,
     borderWidth: 1,
@@ -279,7 +358,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     flexWrap: 'wrap',
   },
-  charName: { ...typography.h3, color: colors.textPrimary },
+  charName: { ...typography.h3, color: colors.textPrimary, flex: 1 },
   charBonus: { ...typography.caption, color: colors.amber, fontWeight: '700' },
   charLore: { ...typography.caption, color: colors.textSecondary, lineHeight: 18 },
   metricsRow: { flexDirection: 'row', gap: spacing.md },

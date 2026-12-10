@@ -31,6 +31,13 @@ export type TrainingEnvironment = z.infer<typeof TrainingEnvironmentSchema>;
 export const StarterCharacterSlugSchema = z.enum([
   'kairo-vanguard',
   'ren-striker',
+  'torin-sentinel',
+  'dax-emberguard',
+  'soren-voidrunner',
   'aria-sage',
+  'nyra-dawnweaver',
+  'mira-verdantscout',
+  'elara-moonblade',
+  'talia-frostoracle',
 ]);
 export type StarterCharacterSlug = z.infer<typeof StarterCharacterSlugSchema>;

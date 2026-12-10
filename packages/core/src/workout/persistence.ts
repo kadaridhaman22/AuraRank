@@ -13,23 +13,42 @@ export interface KeyValueStorage {
   removeItem(key: string): Promise<void>;
 }
 
+export function getActiveWorkoutStorageKey(ownerUserId?: string | null): string {
+  const normalized = ownerUserId?.trim();
+  return normalized ? `${ACTIVE_WORKOUT_STORAGE_KEY}:${normalized}` : ACTIVE_WORKOUT_STORAGE_KEY;
+}
+
 export async function saveActiveWorkoutSession(
   storage: KeyValueStorage,
   session: ActiveWorkoutSession,
+  ownerUserId?: string | null,
 ): Promise<void> {
-  await storage.setItem(ACTIVE_WORKOUT_STORAGE_KEY, JSON.stringify(session));
+  const resolvedOwner = ownerUserId ?? session.ownerUserId ?? null;
+  const sessionToPersist: ActiveWorkoutSession =
+    resolvedOwner && session.ownerUserId !== resolvedOwner
+      ? { ...session, ownerUserId: resolvedOwner }
+      : session;
+
+  await storage.setItem(
+    getActiveWorkoutStorageKey(resolvedOwner),
+    JSON.stringify(sessionToPersist),
+  );
 }
 
 export async function loadActiveWorkoutSession(
   storage: KeyValueStorage,
+  ownerUserId?: string | null,
 ): Promise<ActiveWorkoutSession | null> {
-  const raw = await storage.getItem(ACTIVE_WORKOUT_STORAGE_KEY);
+  const raw = await storage.getItem(getActiveWorkoutStorageKey(ownerUserId));
   if (!raw) return null;
 
   try {
     const parsedJson = JSON.parse(raw);
     const validated = ActiveWorkoutSessionSchema.safeParse(parsedJson);
     if (!validated.success) {
+      return null;
+    }
+    if (ownerUserId && validated.data.ownerUserId && validated.data.ownerUserId !== ownerUserId) {
       return null;
     }
     // Recover safely if app crashed mid-submission
@@ -42,8 +61,11 @@ export async function loadActiveWorkoutSession(
   }
 }
 
-export async function clearActiveWorkoutSession(storage: KeyValueStorage): Promise<void> {
-  await storage.removeItem(ACTIVE_WORKOUT_STORAGE_KEY);
+export async function clearActiveWorkoutSession(
+  storage: KeyValueStorage,
+  ownerUserId?: string | null,
+): Promise<void> {
+  await storage.removeItem(getActiveWorkoutStorageKey(ownerUserId));
 }
 
 export class DuplicateSubmissionError extends Error {
@@ -57,12 +79,18 @@ export async function submitActiveWorkout(params: {
   session: ActiveWorkoutSession;
   storage: KeyValueStorage;
   submitRpc: (payload: CompleteWorkoutRequest) => Promise<CompleteWorkoutResponse>;
+  ownerUserId?: string | null;
   nowMs?: number;
 }): Promise<{
   response: CompleteWorkoutResponse;
   payload: CompleteWorkoutRequest;
 }> {
-  const { session, storage, submitRpc, nowMs = Date.now() } = params;
+  const { session, storage, submitRpc, ownerUserId, nowMs = Date.now() } = params;
+  const resolvedOwner = ownerUserId ?? session.ownerUserId ?? null;
+
+  if (ownerUserId && session.ownerUserId && session.ownerUserId !== ownerUserId) {
+    throw new Error('Active workout session belongs to a different account.');
+  }
 
   if (session.status === 'submitting') {
     throw new DuplicateSubmissionError();
@@ -73,15 +101,16 @@ export async function submitActiveWorkout(params: {
   // Freeze pendingSubmission + status='submitting' BEFORE network call
   const submittingSession: ActiveWorkoutSession = {
     ...session,
+    ...(resolvedOwner ? { ownerUserId: resolvedOwner } : {}),
     status: 'submitting',
     pendingSubmission: payload,
     lastSubmitError: null,
   };
-  await saveActiveWorkoutSession(storage, submittingSession);
+  await saveActiveWorkoutSession(storage, submittingSession, resolvedOwner);
 
   try {
     const response = await submitRpc(payload);
-    await clearActiveWorkoutSession(storage);
+    await clearActiveWorkoutSession(storage, resolvedOwner);
     return { response, payload };
   } catch (err) {
     // Keep session and exact idempotency payload on disk so retries never lose data or duplicate XP
@@ -92,7 +121,7 @@ export async function submitActiveWorkout(params: {
       lastResumedAtMs: null,
       lastSubmitError: message,
     };
-    await saveActiveWorkoutSession(storage, failedSession);
+    await saveActiveWorkoutSession(storage, failedSession, resolvedOwner);
     throw err;
   }
 }

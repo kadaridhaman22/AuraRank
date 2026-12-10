@@ -42,20 +42,28 @@ SELECT public.initialize_profile(
 );
 
 DO $$
+DECLARE
+  v_rejected BOOLEAN;
 BEGIN
+  v_rejected := FALSE;
   BEGIN
     UPDATE public.profiles SET account_xp = 999999 WHERE id = auth.uid();
-    RAISE EXCEPTION 'SECURITY FAILURE: authenticated user updated account_xp directly';
   EXCEPTION WHEN insufficient_privilege THEN
-    NULL; -- Expected
+    v_rejected := TRUE;
   END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'SECURITY FAILURE: authenticated user updated account_xp directly';
+  END IF;
 
+  v_rejected := FALSE;
   BEGIN
     INSERT INTO public.xp_transactions (user_id, source_type, source_id, account_xp_delta, idempotency_key)
     VALUES (auth.uid(), 'admin_adjustment', gen_random_uuid(), 50000, 'hack_1');
-    RAISE EXCEPTION 'SECURITY FAILURE: authenticated user inserted into xp_transactions directly';
   EXCEPTION WHEN insufficient_privilege THEN
-    NULL; -- Expected
+    v_rejected := TRUE;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'SECURITY FAILURE: authenticated user inserted into xp_transactions directly';
   END;
 END;
 $$;
@@ -72,7 +80,7 @@ BEGIN
 END;
 $$;
 
--- 5. Verify complete_workout (valid bodyweight + gym sets, idempotency, overlap, unqualified)
+-- 5. Verify complete_workout (valid timing, idempotency, overlap, AR001-AR003, active <600 unqualified)
 DO $$
 DECLARE
   v_ex_squat UUID;
@@ -81,7 +89,11 @@ DECLARE
   v_key UUID := 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
   v_res1 JSONB;
   v_res2 JSONB;
-  v_res_short JSONB;
+  v_res_short_active JSONB;
+  v_tpl_count INT;
+  v_rejected BOOLEAN;
+  v_err_msg TEXT;
+  v_err_state TEXT;
 BEGIN
   SELECT id INTO v_ex_squat FROM public.exercises WHERE slug = 'barbell-squat';
   SELECT id INTO v_ex_pushup FROM public.exercises WHERE slug = 'push-up';
@@ -98,11 +110,16 @@ BEGIN
       jsonb_build_object('exercise_id', v_ex_squat, 'reps', 10, 'weight_kg', 60),
       jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 15, 'weight_kg', 0),
       jsonb_build_object('exercise_id', v_ex_plank, 'duration_seconds', 45)
-    )
+    ),
+    1800,
+    600
   );
 
-  IF (v_res1->>'status') <> 'completed' OR (v_res1->>'xp_awarded')::INT <= 0 THEN
-    RAISE EXCEPTION 'Expected completed workout with positive XP, got %', v_res1;
+  IF (v_res1->>'status') <> 'completed'
+     OR (v_res1->>'xp_awarded')::INT <= 0
+     OR (v_res1->>'active_seconds')::INT <> 1800
+     OR (v_res1->>'paused_seconds')::INT <> 600 THEN
+    RAISE EXCEPTION 'Expected completed workout with positive XP and split timing, got %', v_res1;
   END IF;
 
   -- Idempotent replay must NOT grant duplicate XP
@@ -112,14 +129,18 @@ BEGIN
     now() - INTERVAL '45 minutes',
     now() - INTERVAL '5 minutes',
     NULL,
-    '[]'::jsonb
+    '[]'::jsonb,
+    1800,
+    600
   );
 
   IF (v_res2->>'status') <> 'idempotent_replay' THEN
     RAISE EXCEPTION 'Expected idempotent_replay, got %', v_res2;
   END IF;
 
-  -- Overlap must fail
+  -- Overlap must fail specifically due to overlap (no inner RAISE inside BEGIN block)
+  v_rejected := FALSE;
+  v_err_msg := NULL;
   BEGIN
     PERFORM public.complete_workout(
       gen_random_uuid(),
@@ -127,42 +148,255 @@ BEGIN
       now() - INTERVAL '30 minutes',
       now() - INTERVAL '10 minutes',
       NULL,
-      jsonb_build_array(jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 10))
+      jsonb_build_array(jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 10)),
+      1200,
+      0
     );
-    RAISE EXCEPTION 'Expected overlap check to reject overlapping workout';
   EXCEPTION WHEN OTHERS THEN
-    NULL; -- Expected
+    v_rejected := TRUE;
+    v_err_msg := SQLERRM;
+    v_err_state := SQLSTATE;
   END;
+  IF NOT v_rejected OR v_err_msg NOT ILIKE '%overlaps%' THEN
+    RAISE EXCEPTION 'Expected overlap rejection, got rejected=% msg=% state=%', v_rejected, v_err_msg, v_err_state;
+  END IF;
 
-  -- Short workout (<10 min) logs with 0 XP (unqualified)
-  v_res_short := public.complete_workout(
+  -- AR001: active_seconds below 60 must raise SQLSTATE AR001
+  v_rejected := FALSE;
+  BEGIN
+    PERFORM public.complete_workout(
+      gen_random_uuid(),
+      'AR001 Check',
+      now() - INTERVAL '3 hours 10 minutes',
+      now() - INTERVAL '3 hours',
+      NULL,
+      jsonb_build_array(jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 10)),
+      45,
+      555
+    );
+  EXCEPTION WHEN SQLSTATE 'AR001' THEN
+    v_rejected := TRUE;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Expected AR001 for active_seconds < 60';
+  END IF;
+
+  -- AR002: negative paused_seconds (and missing paired value) must raise SQLSTATE AR002
+  v_rejected := FALSE;
+  BEGIN
+    PERFORM public.complete_workout(
+      gen_random_uuid(),
+      'AR002 Check',
+      now() - INTERVAL '3 hours 10 minutes',
+      now() - INTERVAL '3 hours',
+      NULL,
+      jsonb_build_array(jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 10)),
+      600,
+      -5
+    );
+  EXCEPTION WHEN SQLSTATE 'AR002' THEN
+    v_rejected := TRUE;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Expected AR002 for negative paused_seconds';
+  END IF;
+
+  -- AR003: active + paused differing from wall-clock duration by >1s must raise SQLSTATE AR003
+  v_rejected := FALSE;
+  BEGIN
+    PERFORM public.complete_workout(
+      gen_random_uuid(),
+      'AR003 Check',
+      now() - INTERVAL '3 hours 10 minutes',
+      now() - INTERVAL '3 hours',
+      NULL,
+      jsonb_build_array(jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 10)),
+      500,
+      50
+    );
+  EXCEPTION WHEN SQLSTATE 'AR003' THEN
+    v_rejected := TRUE;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Expected AR003 for mismatched active + paused duration';
+  END IF;
+
+  -- Recent workout within 48h with >= 15 min wall time but < 10 min active (300s active + 600s paused)
+  -- must be logged as unqualified with 0 XP purely due to active_seconds < 600
+  v_res_short_active := public.complete_workout(
     gen_random_uuid(),
-    'Quick Stretch',
-    now() - INTERVAL '4 days 10 minutes',
-    now() - INTERVAL '4 days 5 minutes',
+    'Paused Heavy Session',
+    now() - INTERVAL '3 hours 15 minutes',
+    now() - INTERVAL '3 hours',
     NULL,
-    jsonb_build_array(jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 10))
+    jsonb_build_array(
+      jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 15),
+      jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 15),
+      jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 15),
+      jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 15)
+    ),
+    300,
+    600
   );
 
-  IF (v_res_short->>'xp_awarded')::INT <> 0 THEN
-    RAISE EXCEPTION 'Expected 0 XP for unqualified/old workout, got %', v_res_short;
+  IF (v_res_short_active->>'xp_awarded')::INT <> 0
+     OR (v_res_short_active->>'validation_status') <> 'unqualified' THEN
+    RAISE EXCEPTION 'Expected unqualified 0 XP when active_seconds < 600, got %', v_res_short_active;
+  END IF;
+
+  -- Atomic custom routine creation: invalid second exercise must fail with exact reason and roll back template row
+  v_rejected := FALSE;
+  v_err_msg := NULL;
+  BEGIN
+    PERFORM public.create_custom_workout_template(
+      'Should Rollback',
+      'Atomic test',
+      'gym',
+      'beginner',
+      jsonb_build_array(
+        jsonb_build_object('exercise_id', v_ex_pushup, 'target_sets', 3, 'target_reps_min', 10, 'rest_seconds', 60),
+        jsonb_build_object('exercise_id', '99999999-9999-4999-8999-999999999999', 'target_sets', 3, 'target_reps_min', 10, 'rest_seconds', 60)
+      )
+    );
+  EXCEPTION WHEN OTHERS THEN
+    v_rejected := TRUE;
+    v_err_msg := SQLERRM;
+  END;
+  IF NOT v_rejected OR v_err_msg NOT ILIKE '%Invalid or inaccessible exercise_id%' THEN
+    RAISE EXCEPTION 'Expected invalid exercise_id failure, got rejected=% msg=%', v_rejected, v_err_msg;
+  END IF;
+  SELECT COUNT(*) INTO v_tpl_count
+  FROM public.workout_templates
+  WHERE user_id = auth.uid() AND title = 'Should Rollback';
+  IF v_tpl_count <> 0 THEN
+    RAISE EXCEPTION 'ATOMICITY FAILURE: orphan workout_templates row remained (%)', v_tpl_count;
+  END IF;
+
+  -- Character progression guard: level-1 companion cannot evolve prematurely
+  v_rejected := FALSE;
+  v_err_msg := NULL;
+  BEGIN
+    PERFORM public.evolve_character((SELECT active_character_id FROM public.profiles WHERE id = auth.uid()));
+  EXCEPTION WHEN OTHERS THEN
+    v_rejected := TRUE;
+    v_err_msg := SQLERRM;
+  END;
+  IF NOT v_rejected OR v_err_msg NOT ILIKE '%Requires character level%' THEN
+    RAISE EXCEPTION 'Expected evolve_character level guard, got rejected=% msg=%', v_rejected, v_err_msg;
   END IF;
 END;
 $$;
 
--- 6. Verify Cross-User Isolation (User B cannot view User A's profile or workouts)
+-- 5b. Verify expanded 10-character starter roster (migration 0004) & strength ranking RPC (migration 0008)
+DO $$
+DECLARE
+  v_starter_count INT;
+  v_stage_count INT;
+  v_rank_res JSONB;
+  v_saved_tier TEXT;
+  v_saved_age INT;
+  v_rejected BOOLEAN;
+BEGIN
+  SELECT COUNT(*) INTO v_starter_count
+  FROM public.characters
+  WHERE is_active = TRUE AND (unlock_rule->>'type') = 'starter';
+
+  IF v_starter_count < 10 THEN
+    RAISE EXCEPTION 'Expected >= 10 active starter characters, got %', v_starter_count;
+  END IF;
+
+  SELECT COUNT(*) INTO v_stage_count
+  FROM public.character_evolution_stages ces
+  JOIN public.characters c ON c.id = ces.character_id
+  WHERE c.is_active = TRUE AND (c.unlock_rule->>'type') = 'starter';
+
+  IF v_stage_count < 30 THEN
+    RAISE EXCEPTION 'Expected >= 30 evolution stages for starter roster, got %', v_stage_count;
+  END IF;
+
+  -- Direct column update on strength_rank_tier must remain blocked
+  v_rejected := FALSE;
+  BEGIN
+    UPDATE public.profiles SET strength_rank_tier = 'S' WHERE id = auth.uid();
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_rejected := TRUE;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'SECURITY FAILURE: authenticated user updated strength_rank_tier directly';
+  END IF;
+
+  -- Invalid strength assessment inputs must fail
+  v_rejected := FALSE;
+  BEGIN
+    PERFORM public.save_strength_assessment(
+      'beginner', 70.0, 10, 'ppl', '[]'::jsonb, '{}'::jsonb, 'C', '{}'::jsonb
+    );
+  EXCEPTION WHEN OTHERS THEN
+    v_rejected := TRUE;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Expected save_strength_assessment to reject underage input';
+  END IF;
+
+  v_rejected := FALSE;
+  BEGIN
+    PERFORM public.save_strength_assessment(
+      'beginner', 70.0, 22, 'ppl', '[{"day":"mon","focus":"Push"}]'::jsonb, '{}'::jsonb, 'C', '{}'::jsonb
+    );
+  EXCEPTION WHEN OTHERS THEN
+    v_rejected := TRUE;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Expected save_strength_assessment to reject non-7-day split schedule';
+  END IF;
+
+  -- Valid strength assessment RPC call must persist
+  v_rank_res := public.save_strength_assessment(
+    'intermediate',
+    74.5,
+    24,
+    'ppl',
+    '[
+      {"day":"mon","focus":"Push"},{"day":"tue","focus":"Pull"},{"day":"wed","focus":"Legs"},
+      {"day":"thu","focus":"Push"},{"day":"fri","focus":"Pull"},{"day":"sat","focus":"Legs"},
+      {"day":"sun","focus":"Rest"}
+    ]'::jsonb,
+    '{"chest":{"weightKg":90,"reps":5}}'::jsonb,
+    'B',
+    '{"calibratedRankTier":"B"}'::jsonb
+  );
+
+  SELECT strength_rank_tier, age INTO v_saved_tier, v_saved_age
+  FROM public.profiles WHERE id = auth.uid();
+
+  IF (v_rank_res->>'status') <> 'saved' OR v_saved_tier <> 'B' OR v_saved_age <> 24 THEN
+    RAISE EXCEPTION 'Unexpected save_strength_assessment result: % tier=% age=%', v_rank_res, v_saved_tier, v_saved_age;
+  END IF;
+END;
+$$;
+
+-- 6. Verify Cross-User Isolation & expanded starter onboarding (User B cannot view User A's profile or workouts)
 SELECT set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', true);
 
 DO $$
 DECLARE
   v_other_profiles INT;
   v_other_workouts INT;
+  v_user_b_init JSONB;
 BEGIN
   SELECT COUNT(*) INTO v_other_profiles FROM public.profiles WHERE id = '11111111-1111-1111-1111-111111111111';
   SELECT COUNT(*) INTO v_other_workouts FROM public.workouts WHERE user_id = '11111111-1111-1111-1111-111111111111';
 
   IF v_other_profiles <> 0 OR v_other_workouts <> 0 THEN
     RAISE EXCEPTION 'SECURITY FAILURE: User B read User A private rows';
+  END IF;
+
+  v_user_b_init := public.initialize_profile(
+    'elara_test', 'elara-moonblade', 'Asia/Kolkata', 4,
+    'intermediate', 'hypertrophy', 'gym', 62.0, 168.0
+  );
+  IF (v_user_b_init->>'status') <> 'initialized' THEN
+    RAISE EXCEPTION 'Expected expanded starter character onboarding to succeed, got %', v_user_b_init;
   END IF;
 END;
 $$;

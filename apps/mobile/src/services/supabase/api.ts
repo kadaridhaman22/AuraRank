@@ -2,16 +2,21 @@ import {
   AchievementSchema,
   CharacterEvolutionStageSchema,
   CharacterSchema,
+  EvolveCharacterRequestSchema,
+  EvolveCharacterResponseSchema,
   ClaimAchievementRequestSchema,
   ClaimAchievementResponseSchema,
   ClaimQuestRequestSchema,
   ClaimQuestResponseSchema,
   CompleteWorkoutRequestSchema,
   CompleteWorkoutResponseSchema,
+  CreateCustomWorkoutTemplateRequestSchema,
   ExerciseSchema,
   InitializeProfileRequestSchema,
   InitializeProfileResponseSchema,
   SyncActiveQuestsResponseSchema,
+  TrainCharacterWithShardsRequestSchema,
+  TrainCharacterWithShardsResponseSchema,
   UpdateProfileSettingsRequestSchema,
   UpdateProfileSettingsResponseSchema,
   UserAchievementSchema,
@@ -30,10 +35,13 @@ import {
   type CompleteWorkoutResponse,
   type Exercise,
   type ExerciseCategory,
+  type EvolveCharacterResponse,
   type InitializeProfileRequest,
   type InitializeProfileResponse,
+  type SavedStrengthAssessment,
   type TemplateDifficulty,
   type TemplateEnvironment,
+  type TrainCharacterWithShardsResponse,
   type UpdateProfileSettingsRequest,
   type UpdateProfileSettingsResponse,
   type UserAchievement,
@@ -124,6 +132,34 @@ export async function fetchUserCharacters(userId: string): Promise<UserCharacter
     .order('unlocked_at', { ascending: true });
   if (error) throw error;
   return z.array(UserCharacterSchema).parse(data ?? []);
+}
+
+export async function evolveCharacter(
+  userCharacterId: string,
+): Promise<EvolveCharacterResponse> {
+  const client = requireSupabase();
+  const payload = EvolveCharacterRequestSchema.parse({
+    p_user_character_id: userCharacterId,
+  });
+  const { data, error } = await client.rpc('evolve_character', payload);
+  if (error) throw error;
+  return EvolveCharacterResponseSchema.parse(data);
+}
+
+export async function trainCharacterWithShards(
+  userCharacterId: string,
+  shards: number,
+  idempotencyKey: string,
+): Promise<TrainCharacterWithShardsResponse> {
+  const client = requireSupabase();
+  const payload = TrainCharacterWithShardsRequestSchema.parse({
+    p_user_character_id: userCharacterId,
+    p_shards: shards,
+    p_idempotency_key: idempotencyKey,
+  });
+  const { data, error } = await client.rpc('train_character_with_shards', payload);
+  if (error) throw error;
+  return TrainCharacterWithShardsResponseSchema.parse(data);
 }
 
 export async function fetchWorkoutTemplates(): Promise<WorkoutTemplate[]> {
@@ -246,41 +282,24 @@ export async function createCustomWorkoutTemplate(input: {
   }>;
 }): Promise<WorkoutTemplate> {
   const client = requireSupabase();
-  const { data: templateRow, error: tplError } = await client
-    .from('workout_templates')
-    .insert({
-      user_id: input.userId,
-      title: input.title.trim(),
-      description: input.description?.trim() ?? '',
-      environment: input.environment,
-      difficulty: input.difficulty,
-      is_official: false,
-    })
-    .select('*')
-    .single();
-
-  if (tplError) throw tplError;
-  const createdTemplate = WorkoutTemplateSchema.parse(templateRow);
-
-  if (input.exercises.length > 0) {
-    const rows = input.exercises.map((ex, index) => ({
-      template_id: createdTemplate.id,
+  const payload = CreateCustomWorkoutTemplateRequestSchema.parse({
+    p_title: input.title,
+    p_description: input.description ?? '',
+    p_environment: input.environment,
+    p_difficulty: input.difficulty,
+    p_exercises: input.exercises.map((ex) => ({
       exercise_id: ex.exerciseId,
-      sort_order: index + 1,
       target_sets: ex.targetSets,
       target_reps_min: ex.targetRepsMin,
       target_reps_max: ex.targetRepsMin,
       target_duration_seconds: ex.targetDurationSeconds,
       rest_seconds: ex.restSeconds,
-    }));
+    })),
+  });
 
-    const { error: exError } = await client
-      .from('workout_template_exercises')
-      .insert(rows);
-    if (exError) throw exError;
-  }
-
-  return createdTemplate;
+  const { data, error } = await client.rpc('create_custom_workout_template', payload);
+  if (error) throw error;
+  return WorkoutTemplateSchema.parse(data);
 }
 
 export async function completeWorkout(
@@ -306,4 +325,41 @@ export async function fetchRecentWorkouts(
     .limit(limit);
   if (error) throw error;
   return z.array(WorkoutSessionSchema).parse(data ?? []);
+}
+
+export async function saveStrengthAssessmentToSupabase(
+  saved: SavedStrengthAssessment,
+): Promise<{ fullRpcSaved: boolean }> {
+  await updateProfileSettings({
+    p_bodyweight_kg: saved.input.bodyweightKg,
+    p_experience_level: saved.input.experienceLevel,
+  });
+
+  const client = requireSupabase();
+  const { error } = await client.rpc('save_strength_assessment', {
+    p_experience_level: saved.input.experienceLevel,
+    p_bodyweight_kg: saved.input.bodyweightKg,
+    p_age: saved.input.age,
+    p_gym_split_preset: saved.input.splitPreset,
+    p_split_schedule: saved.input.splitSchedule,
+    p_lift_prs: saved.input.prs,
+    p_strength_rank_tier: saved.result.calibratedRankTier,
+    p_strength_assessment: saved,
+  });
+
+  if (error) {
+    const code = (error as { code?: string }).code ?? '';
+    const msg = error.message.toLowerCase();
+    if (
+      code === '42883' ||
+      code === 'PGRST202' ||
+      msg.includes('could not find the function') ||
+      msg.includes('does not exist')
+    ) {
+      return { fullRpcSaved: false };
+    }
+    throw error;
+  }
+
+  return { fullRpcSaved: true };
 }

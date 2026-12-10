@@ -92,6 +92,8 @@ export const WorkoutSessionSchema = z.object({
   started_at: IsoDatetimeSchema,
   ended_at: IsoDatetimeSchema,
   duration_seconds: z.number().int().nonnegative(),
+  active_seconds: z.number().int().min(60).max(14400),
+  paused_seconds: z.number().int().nonnegative(),
   user_character_id: UuidSchema.nullable(),
   xp_awarded: z.number().int().nonnegative(),
   validation_status: WorkoutValidationStatusSchema,
@@ -105,13 +107,64 @@ export const CompleteWorkoutRequestSchema = z
     p_title: z.string().trim().min(1).max(100),
     p_started_at: IsoDatetimeSchema,
     p_ended_at: IsoDatetimeSchema,
+    p_active_seconds: z.number().int().min(60).max(14400),
+    p_paused_seconds: z.number().int().nonnegative(),
     p_template_id: UuidSchema.nullable().optional(),
     p_sets: z.array(WorkoutSetInputSchema).max(60),
   })
   .refine((w) => new Date(w.p_ended_at).getTime() > new Date(w.p_started_at).getTime(), {
     message: 'p_ended_at must be after p_started_at.',
-  });
+  })
+  .refine(
+    (w) => {
+      const wallSeconds = Math.floor(
+        (new Date(w.p_ended_at).getTime() - new Date(w.p_started_at).getTime()) / 1000,
+      );
+      return wallSeconds >= 60 && wallSeconds <= 14400;
+    },
+    {
+      message: 'Total workout duration must be between 1 minute and 4 hours.',
+    },
+  )
+  .refine(
+    (w) => {
+      const wallSeconds = Math.floor(
+        (new Date(w.p_ended_at).getTime() - new Date(w.p_started_at).getTime()) / 1000,
+      );
+      return Math.abs(w.p_active_seconds + w.p_paused_seconds - wallSeconds) <= 1;
+    },
+    {
+      message: 'Active and paused seconds must match wall duration within 1 second.',
+    },
+  );
 export type CompleteWorkoutRequest = z.infer<typeof CompleteWorkoutRequestSchema>;
+
+export const CreateCustomWorkoutTemplateExerciseInputSchema = z
+  .object({
+    exercise_id: UuidSchema,
+    target_sets: z.number().int().min(1).max(20),
+    target_reps_min: z.number().int().min(1).max(500).nullable().optional(),
+    target_reps_max: z.number().int().min(1).max(500).nullable().optional(),
+    target_duration_seconds: z.number().int().min(5).max(7200).nullable().optional(),
+    rest_seconds: z.number().int().min(10).max(600),
+  })
+  .refine((ex) => ex.target_reps_min != null || ex.target_duration_seconds != null, {
+    message: 'Each routine exercise must define target reps or target duration.',
+  });
+export type CreateCustomWorkoutTemplateExerciseInput = z.infer<
+  typeof CreateCustomWorkoutTemplateExerciseInputSchema
+>;
+
+export const CreateCustomWorkoutTemplateRequestSchema = z.object({
+  p_title: z.string().trim().min(2).max(80),
+  p_description: z.string().trim().max(500).default(''),
+  p_environment: TemplateEnvironmentSchema,
+  p_difficulty: TemplateDifficultySchema,
+  p_exercises: z.array(CreateCustomWorkoutTemplateExerciseInputSchema).min(1).max(50),
+});
+export type CreateCustomWorkoutTemplateRequest = z.input<
+  typeof CreateCustomWorkoutTemplateRequestSchema
+>;
 
 export const UnlockedAchievementSummarySchema = z.object({
   achievement_id: UuidSchema,
@@ -124,6 +177,8 @@ export type UnlockedAchievementSummary = z.infer<typeof UnlockedAchievementSumma
 
 export const CompleteWorkoutResponseSchema = z.object({
   status: z.enum(['completed', 'idempotent_replay']),
+  active_seconds: z.number().int().min(60).max(14400).optional(),
+  paused_seconds: z.number().int().nonnegative().optional(),
   workout_id: UuidSchema,
   xp_awarded: z.number().int().nonnegative(),
   char_xp_gained: z.number().int().nonnegative().optional(),

@@ -50,6 +50,12 @@ export function WorkoutCompletionScreen() {
         <Text style={styles.subtitle}>Workout recorded and verified by server.</Text>
       </View>
 
+      {lastCompletion.syncWarning ? (
+        <SystemCard accent="amber">
+          <Text style={styles.subtitle}>{lastCompletion.syncWarning}</Text>
+        </SystemCard>
+      ) : null}
+
       <SystemCard accent="crimson">
         <View style={styles.row}>
           <View>
@@ -124,7 +130,11 @@ export function WorkoutCompletionScreen() {
         </SystemCard>
       ) : null}
 
-      <SystemButton label="Back to Dashboard" onPress={handleReturn} />
+      <SystemButton
+        label="Share Victory to Instagram Story"
+        onPress={() => router.push('/share?mode=workout')}
+      />
+      <SystemButton label="Back to Dashboard" variant="secondary" onPress={handleReturn} />
     </ScreenContainer>
   );
 }

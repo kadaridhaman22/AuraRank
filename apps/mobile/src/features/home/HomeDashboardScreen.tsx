@@ -1,12 +1,21 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
-import { getLevelProgressRatio, xpRequiredForLevel } from '@aurarank/core';
+import { useFocusEffect, useRouter } from 'expo-router';
+import {
+  classifyBodyweight,
+  evaluateStartingRank,
+  getHeroRankInfo,
+  getLevelProgressRatio,
+  getTodaySplitFocus,
+  xpRequiredForLevel,
+  type SavedStrengthAssessment,
+} from '@aurarank/core';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { SystemButton } from '@/src/components/SystemButton';
 import { SystemCard } from '@/src/components/SystemCard';
 import { RankBadge, SystemTag } from '@/src/components/SystemBadge';
 import { SystemProgressBar } from '@/src/components/SystemProgressBar';
+import { loadSavedStrengthAssessment } from '@/src/features/ranking/rankingStorage';
 import { useAuth } from '@/src/hooks/useAuthSession';
 import { useWorkoutSession } from '@/src/hooks/useWorkoutSession';
 import { colors, spacing, typography } from '@/src/theme/tokens';
@@ -16,12 +25,58 @@ export function HomeDashboardScreen() {
   const router = useRouter();
   const { profile, activeQuests } = useAuth();
   const { session, elapsedSeconds } = useWorkoutSession();
+  const [assessment, setAssessment] = useState<SavedStrengthAssessment | null>(null);
+  const profileId = profile?.id ?? null;
+  const profileIdRef = useRef<string | null>(profileId);
+  const assessmentSeqRef = useRef(0);
+
+  useEffect(() => {
+    profileIdRef.current = profileId;
+    assessmentSeqRef.current += 1;
+    setAssessment(null);
+  }, [profileId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!profile) return;
+      const targetId = profile.id;
+      const seq = ++assessmentSeqRef.current;
+      void loadSavedStrengthAssessment(profile)
+        .then((loaded) => {
+          if (seq !== assessmentSeqRef.current || targetId !== profileIdRef.current) return;
+          setAssessment(loaded);
+        })
+        .catch(() => {});
+    }, [profile]),
+  );
 
   if (!profile) return null;
 
   const neededXp = xpRequiredForLevel(profile.account_level);
   const progress = getLevelProgressRatio(profile.account_xp, profile.account_level);
   const dailyQuests = activeQuests.filter((q) => q.cadence === 'daily');
+
+  const startingBaseline = evaluateStartingRank({
+    experienceLevel: profile.experience_level,
+    bodyweightKg: profile.bodyweight_kg ?? 70,
+    age: profile.age ?? 22,
+  });
+  const strengthRankTier = assessment?.result.calibratedRankTier ?? startingBaseline.startingRankTier;
+  const activeHeroSlugForRank = assessment?.result.closestHeroMatch.slug ?? 'kairo-vanguard';
+  const heroRankBadge = getHeroRankInfo(activeHeroSlugForRank, strengthRankTier);
+  const strengthRankTitle =
+    assessment?.result.calibratedRankTitle ?? heroRankBadge.title;
+  const weightClassLabel =
+    assessment?.result.weightCategoryLabel ??
+    (profile.bodyweight_kg
+      ? `${profile.bodyweight_kg} kg · ${classifyBodyweight(profile.bodyweight_kg).rangeLabel}`
+      : 'Bodyweight not set');
+  const todaySplit = assessment
+    ? getTodaySplitFocus(assessment.input.splitSchedule)
+    : null;
+  const matchedHeroText = assessment
+    ? `${assessment.result.closestHeroMatch.name} · Stage ${assessment.result.closestHeroMatch.matchedStage} (${assessment.result.closestHeroMatch.matchedStageTitle})`
+    : 'Enter Chest & Back PRs to benchmark your strength against all 10 heroes.';
 
   return (
     <ScreenContainer>
@@ -53,6 +108,38 @@ export function HomeDashboardScreen() {
           label="Rank Progression XP"
           valueText={`${formatNumber(profile.account_xp)} / ${formatNumber(neededXp)} XP`}
           progress={progress}
+        />
+      </SystemCard>
+
+      <SystemCard accent="amber">
+        <View style={styles.sectionHeader}>
+          <View style={styles.strengthHead}>
+            <Text style={styles.systemEyebrow}>STRENGTH & HERO CALIBRATION</Text>
+            <Text style={styles.sectionTitle}>{strengthRankTitle}</Text>
+          </View>
+          <RankBadge tier={strengthRankTier} label={heroRankBadge.shortLabel} />
+        </View>
+
+        <View style={styles.strengthMetaRow}>
+          <SystemTag label={weightClassLabel} tone="cyan" />
+          {todaySplit ? (
+            <SystemTag label={`Today: ${todaySplit.focus}`} tone="amber" />
+          ) : (
+            <SystemTag label="Split Not Set" tone="neutral" />
+          )}
+        </View>
+
+        <Text style={styles.muted}>{matchedHeroText}</Text>
+
+        <SystemButton
+          label={assessment?.result.hasLiftPrs ? 'Update BW, Split & Hero Match' : 'Set Bodyweight, Split & Lift PRs'}
+          variant="secondary"
+          onPress={() => router.push('/ranking')}
+        />
+        <SystemButton
+          label="Share 9:16 Hunter Story"
+          variant="ghost"
+          onPress={() => router.push('/share?mode=rank')}
         />
       </SystemCard>
 
@@ -135,6 +222,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   sectionTitle: { ...typography.h3, color: colors.textPrimary },
+  strengthHead: { flex: 1, gap: 2 },
+  strengthMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   muted: { ...typography.body, color: colors.textSecondary },
   questItem: { paddingTop: spacing.xs },
 });

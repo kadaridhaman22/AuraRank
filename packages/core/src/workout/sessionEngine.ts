@@ -27,6 +27,7 @@ export const ActiveExerciseBlockSchema = z.object({
 export type ActiveExerciseBlock = z.infer<typeof ActiveExerciseBlockSchema>;
 
 export const ActiveWorkoutSessionSchema = z.object({
+  ownerUserId: UuidSchema.optional(),
   idempotencyKey: UuidSchema,
   title: z.string().min(1).max(100),
   templateId: UuidSchema.nullable(),
@@ -49,6 +50,7 @@ export interface TemplateExerciseSeed {
 }
 
 export function createActiveWorkoutSession(params: {
+  ownerUserId?: string;
   idempotencyKey: string;
   title: string;
   templateId?: string | null;
@@ -80,6 +82,7 @@ export function createActiveWorkoutSession(params: {
   });
 
   return {
+    ...(params.ownerUserId ? { ownerUserId: params.ownerUserId } : {}),
     idempotencyKey: params.idempotencyKey,
     title: params.title.trim() || 'Workout Session',
     templateId: params.templateId ?? null,
@@ -267,19 +270,39 @@ export function buildCompleteWorkoutPayload(
     throw new Error('Maximum 60 completed sets per workout.');
   }
 
-  const elapsedSeconds = getElapsedActiveSeconds(session, nowMs);
-  if (elapsedSeconds < 60) {
+  const startedAtMs = Date.parse(session.startedAtIso);
+  if (!Number.isFinite(startedAtMs)) {
+    throw new Error('Invalid workout start timestamp.');
+  }
+
+  const wallSeconds = Math.floor((nowMs - startedAtMs) / 1000);
+  if (wallSeconds < 60) {
     throw new Error('Workouts must be at least 1 minute long before saving.');
   }
-  const boundedSeconds = Math.min(elapsedSeconds, 14400);
+  if (wallSeconds > 14400) {
+    throw new Error('Workouts cannot exceed 4 hours total duration (including pauses).');
+  }
+
+  const elapsedSeconds = getElapsedActiveSeconds(session, nowMs);
+  if (elapsedSeconds < 60) {
+    throw new Error('Workouts must have at least 1 minute of active time before saving.');
+  }
+  if (elapsedSeconds > 14400) {
+    throw new Error('Active workout duration cannot exceed 4 hours.');
+  }
+
+  const activeSeconds = Math.min(elapsedSeconds, wallSeconds);
   const endedAtIso = new Date(nowMs).toISOString();
-  const startedAtIso = new Date(nowMs - boundedSeconds * 1000).toISOString();
+  const startedAtIso = new Date(startedAtMs).toISOString();
+  const pausedSeconds = wallSeconds - activeSeconds;
 
   return CompleteWorkoutRequestSchema.parse({
     p_idempotency_key: session.idempotencyKey,
     p_title: session.title,
     p_started_at: startedAtIso,
     p_ended_at: endedAtIso,
+    p_active_seconds: activeSeconds,
+    p_paused_seconds: pausedSeconds,
     p_template_id: session.templateId,
     p_sets: completedSets,
   });

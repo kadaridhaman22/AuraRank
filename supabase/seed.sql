@@ -1,5 +1,5 @@
 -- AuraRank MVP Seed Data
--- 3 Starter Characters (3 stages each), Starter Exercises, Gym & Home Templates, Daily/Weekly Quests
+-- 10 selectable starter characters (3 stages each), Starter Exercises, Gym & Home Templates, Daily/Weekly Quests
 
 -- 1. STARTER CHARACTERS
 INSERT INTO public.characters (slug, name, archetype, rarity, lore, focus_bonus, unlock_rule)
@@ -30,6 +30,69 @@ VALUES
     'An endurance specialist whose stamina keeps the aura burning past exhaustion.',
     '{"category":"cardio","char_xp_bonus_pct":10}'::jsonb,
     '{"type":"starter"}'::jsonb
+  ),
+  (
+    'torin-sentinel',
+    'Torin, Stone Sentinel',
+    'vanguard',
+    'common',
+    'A steadfast guardian known for patience, resilience, and measured force.',
+    '{"category":"strength","char_xp_bonus_pct":10}'::jsonb,
+    '{"type":"starter"}'::jsonb
+  ),
+  (
+    'dax-emberguard',
+    'Dax, Ember Guard',
+    'vanguard',
+    'common',
+    'A bold protector whose steady resolve burns brighter under pressure.',
+    '{"category":"strength","char_xp_bonus_pct":10}'::jsonb,
+    '{"type":"starter"}'::jsonb
+  ),
+  (
+    'soren-voidrunner',
+    'Soren, Void Runner',
+    'striker',
+    'common',
+    'A focused scout who moves through danger with quiet precision.',
+    '{"category":"bodyweight","char_xp_bonus_pct":10}'::jsonb,
+    '{"type":"starter"}'::jsonb
+  ),
+  (
+    'nyra-dawnweaver',
+    'Nyra, Dawn Weaver',
+    'sage',
+    'common',
+    'A calm guide who turns renewed focus into a steady source of strength.',
+    '{"category":"cardio","char_xp_bonus_pct":10}'::jsonb,
+    '{"type":"starter"}'::jsonb
+  ),
+  (
+    'mira-verdantscout',
+    'Mira, Verdant Scout',
+    'striker',
+    'common',
+    'A resourceful pathfinder who adapts quickly and never wastes a movement.',
+    '{"category":"bodyweight","char_xp_bonus_pct":10}'::jsonb,
+    '{"type":"starter"}'::jsonb
+  ),
+  (
+    'elara-moonblade',
+    'Elara, Moonblade',
+    'striker',
+    'common',
+    'A deliberate duelist whose poise turns precise timing into momentum.',
+    '{"category":"bodyweight","char_xp_bonus_pct":10}'::jsonb,
+    '{"type":"starter"}'::jsonb
+  ),
+  (
+    'talia-frostoracle',
+    'Talia, Frost Oracle',
+    'sage',
+    'common',
+    'A clear-eyed tactician who stays composed when the challenge intensifies.',
+    '{"category":"cardio","char_xp_bonus_pct":10}'::jsonb,
+    '{"type":"starter"}'::jsonb
   )
 ON CONFLICT (slug) DO NOTHING;
 
@@ -46,7 +109,28 @@ JOIN (VALUES
   ('ren-striker',    3, 'Eclipse Blade',   25, 30, 450, 'ren_stage_3'),
   ('aria-sage',      1, 'Initiate',         1,  0,   0, 'aria_stage_1'),
   ('aria-sage',      2, 'Gale Channeler',  10, 10, 150, 'aria_stage_2'),
-  ('aria-sage',      3, 'Astral Tempest',  25, 30, 450, 'aria_stage_3')
+  ('aria-sage',      3, 'Astral Tempest',  25, 30, 450, 'aria_stage_3'),
+  ('torin-sentinel', 1, 'Initiate',         1,  0,   0, 'torin_stage_1'),
+  ('torin-sentinel', 2, 'Granite Bulwark', 10, 10, 150, 'torin_stage_2'),
+  ('torin-sentinel', 3, 'Mountain Bastion',25, 30, 450, 'torin_stage_3'),
+  ('dax-emberguard', 1, 'Initiate',         1,  0,   0, 'dax_stage_1'),
+  ('dax-emberguard', 2, 'Cinder Guard',    10, 10, 150, 'dax_stage_2'),
+  ('dax-emberguard', 3, 'Forgeheart Sentinel',25,30,450, 'dax_stage_3'),
+  ('soren-voidrunner',1,'Initiate',         1,  0,   0, 'soren_stage_1'),
+  ('soren-voidrunner',2,'Rift Runner',      10, 10,150, 'soren_stage_2'),
+  ('soren-voidrunner',3,'Voidstride Ace',   25, 30,450, 'soren_stage_3'),
+  ('nyra-dawnweaver',1, 'Initiate',         1,  0,   0, 'nyra_stage_1'),
+  ('nyra-dawnweaver',2, 'Daybreak Keeper',  10, 10,150, 'nyra_stage_2'),
+  ('nyra-dawnweaver',3, 'Solar Oracle',     25, 30,450, 'nyra_stage_3'),
+  ('mira-verdantscout',1,'Initiate',        1,  0,   0, 'mira_stage_1'),
+  ('mira-verdantscout',2,'Wildwood Scout',  10, 10,150, 'mira_stage_2'),
+  ('mira-verdantscout',3,'Verdant Warden',  25, 30,450, 'mira_stage_3'),
+  ('elara-moonblade',1,'Initiate',           1,  0,   0, 'elara_stage_1'),
+  ('elara-moonblade',2,'Moonlit Duelist',   10, 10,150, 'elara_stage_2'),
+  ('elara-moonblade',3,'Starfall Blade',    25, 30,450, 'elara_stage_3'),
+  ('talia-frostoracle',1,'Initiate',         1,  0,   0, 'talia_stage_1'),
+  ('talia-frostoracle',2,'Frost Seer',       10, 10,150, 'talia_stage_2'),
+  ('talia-frostoracle',3,'Winter Ascendant',25, 30,450, 'talia_stage_3')
 ) AS s(slug, stage_number, title, min_char_level, min_workouts_with, required_shards, asset_key)
   ON c.slug = s.slug
 ON CONFLICT (character_id, stage_number) DO NOTHING;

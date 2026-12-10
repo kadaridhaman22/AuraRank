@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { Achievement, UserAchievement } from '@aurarank/core';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
@@ -21,13 +21,25 @@ export function QuestsScreen() {
   const [unlocked, setUnlocked] = useState<UserAchievement[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const profileId = profile?.id ?? null;
+  const profileIdRef = useRef<string | null>(profileId);
 
   useEffect(() => {
-    if (!profile) return;
+    profileIdRef.current = profileId;
+    setUnlocked([]);
+    setError(null);
+    setBusyId(null);
+
+    if (!profileId) {
+      setAchievements([]);
+      return;
+    }
+
     let active = true;
-    Promise.all([fetchAchievementsCatalog(), fetchUserAchievements(profile.id)])
+    const targetId = profileId;
+    Promise.all([fetchAchievementsCatalog(), fetchUserAchievements(targetId)])
       .then(([catalog, userAch]) => {
-        if (!active) return;
+        if (!active || targetId !== profileIdRef.current) return;
         setAchievements(catalog);
         setUnlocked(userAch);
       })
@@ -37,35 +49,50 @@ export function QuestsScreen() {
     return () => {
       active = false;
     };
-  }, [profile]);
+  }, [profileId]);
 
   const handleClaimQuest = async (userQuestId: string) => {
+    const targetId = profileIdRef.current;
+    if (!targetId) return;
     setBusyId(userQuestId);
     setError(null);
     try {
       await claimQuest(userQuestId);
+      if (targetId !== profileIdRef.current) return;
       await refreshProfile();
       await refreshQuests();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to claim quest.');
+      if (targetId === profileIdRef.current) {
+        setError(err instanceof Error ? err.message : 'Unable to claim quest.');
+      }
     } finally {
-      setBusyId(null);
+      if (targetId === profileIdRef.current) {
+        setBusyId(null);
+      }
     }
   };
 
   const handleClaimAchievement = async (userAchievementId: string) => {
+    const targetId = profileIdRef.current;
+    if (!targetId) return;
     setBusyId(userAchievementId);
     setError(null);
     try {
       await claimAchievement(userAchievementId);
+      if (targetId !== profileIdRef.current) return;
       await refreshProfile();
-      if (profile) {
-        setUnlocked(await fetchUserAchievements(profile.id));
+      const updated = await fetchUserAchievements(targetId);
+      if (targetId === profileIdRef.current) {
+        setUnlocked(updated);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to claim achievement.');
+      if (targetId === profileIdRef.current) {
+        setError(err instanceof Error ? err.message : 'Unable to claim achievement.');
+      }
     } finally {
-      setBusyId(null);
+      if (targetId === profileIdRef.current) {
+        setBusyId(null);
+      }
     }
   };
 

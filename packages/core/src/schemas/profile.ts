@@ -9,6 +9,7 @@ import {
   UsernameSchema,
   UuidSchema,
 } from './common';
+import { SavedStrengthAssessmentSchema } from './ranking';
 
 export const UserFitnessProfileSchema = z.object({
   id: UuidSchema,
@@ -27,6 +28,9 @@ export const UserFitnessProfileSchema = z.object({
   streak_freezes: z.number().int().min(0).max(3),
   bodyweight_kg: z.number().min(25).max(350).nullable(),
   height_cm: z.number().min(100).max(250).nullable(),
+  age: z.number().int().min(13).max(99).nullable().optional(),
+  strength_rank_tier: RankTierSchema.nullable().optional(),
+  strength_assessment: SavedStrengthAssessmentSchema.nullable().optional(),
   experience_level: ExperienceLevelSchema,
   primary_goal: PrimaryGoalSchema,
   training_environment: TrainingEnvironmentSchema,

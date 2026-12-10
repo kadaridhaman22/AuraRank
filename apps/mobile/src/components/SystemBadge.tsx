@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { RankTier } from '@aurarank/core';
 import { colors, radii, rankColors, spacing } from '@/src/theme/tokens';
 
-export function RankBadge({ tier }: { tier: RankTier }) {
+export function RankBadge({ tier, label }: { tier: RankTier; label?: string }) {
   const palette = rankColors[tier];
   return (
     <View
@@ -12,7 +12,7 @@ export function RankBadge({ tier }: { tier: RankTier }) {
         { backgroundColor: palette.bg, borderColor: palette.border },
       ]}
     >
-      <Text style={[styles.text, { color: palette.text }]}>{tier}-RANK</Text>
+      <Text style={[styles.text, { color: palette.text }]}>{label ?? `${tier}-RANK`}</Text>
     </View>
   );
 }

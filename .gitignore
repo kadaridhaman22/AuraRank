@@ -37,3 +37,7 @@ Thumbs.db
 
 # Editor
 .vscode/
+
+# Local scratch & personal exports
+output/
+tmp/

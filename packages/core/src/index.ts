@@ -3,7 +3,13 @@ export * from './schemas/profile';
 export * from './schemas/character';
 export * from './schemas/workout';
 export * from './schemas/quests-achievements';
+export * from './schemas/ranking';
+export * from './auth/sessionCoordinator';
+export * from './characters/catalog';
 export * from './progression/preview';
+export * from './ranking/heroRanks';
+export * from './ranking/persistence';
+export * from './ranking/strengthRanking';
+export * from './sharing/storyCard';
 export * from './workout/sessionEngine';
 export * from './workout/persistence';
-

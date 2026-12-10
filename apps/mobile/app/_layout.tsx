@@ -75,12 +75,13 @@ function AuthGate() {
     profileLoading,
     configError,
     profileError,
+    pendingPasswordSetup,
     refreshProfile,
     signOut,
   } = useAuth();
 
   useEffect(() => {
-    if (configError || initializing || profileLoading || profileError) return;
+    if (configError || initializing || profileLoading || profileError || pendingPasswordSetup) return;
 
     const topSegment = segments[0];
     const inAuthGroup = topSegment === '(auth)';
@@ -103,7 +104,17 @@ function AuthGate() {
     if (inAuthGroup || inOnboardingGroup) {
       router.replace('/(tabs)');
     }
-  }, [configError, initializing, profile, profileError, profileLoading, router, segments, session]);
+  }, [
+    configError,
+    initializing,
+    pendingPasswordSetup,
+    profile,
+    profileError,
+    profileLoading,
+    router,
+    segments,
+    session,
+  ]);
 
   if (configError) {
     return <ConfigErrorScreen message={configError} />;
@@ -136,6 +147,8 @@ function AuthGate() {
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="(onboarding)" />
       <Stack.Screen name="(tabs)" />
+      <Stack.Screen name="ranking" />
+      <Stack.Screen name="share" />
       <Stack.Screen name="workout/active" />
       <Stack.Screen name="workout/custom" />
       <Stack.Screen name="workout/summary" />

@@ -1,6 +1,17 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { Session } from '@supabase/supabase-js';
-import type { ActiveQuestItem, UserFitnessProfile } from '@aurarank/core';
+import {
+  AccountSessionCoordinator,
+  type ActiveQuestItem,
+  type UserFitnessProfile,
+} from '@aurarank/core';
 import { supabase, supabaseConfigError } from '@/src/services/supabase/client';
 import { fetchOwnProfile, syncActiveQuests } from '@/src/services/supabase/api';
 
@@ -12,12 +23,44 @@ interface AuthContextValue {
   profileLoading: boolean;
   configError: string | null;
   profileError: string | null;
+  pendingPasswordSetup: boolean;
+  setPendingPasswordSetup: (pending: boolean) => void;
   refreshProfile: () => Promise<void>;
   refreshQuests: () => Promise<void>;
+  refreshSession: () => Promise<void>;
   signOut: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  if (err && typeof err === 'object') {
+    const record = err as Record<string, unknown>;
+    const msg = typeof record.message === 'string' ? record.message : '';
+    const code = typeof record.code === 'string' ? record.code : '';
+    const details = typeof record.details === 'string' ? record.details : '';
+    const hint = typeof record.hint === 'string' ? record.hint : '';
+    const parts = [msg, code ? `(${code})` : '', details, hint].filter(Boolean);
+    if (parts.length > 0) {
+      return parts.join(' ');
+    }
+  }
+  return fallback;
+}
+
+function isAuthSessionError(err: unknown): boolean {
+  const msg = extractErrorMessage(err, '').toLowerCase();
+  return (
+    msg.includes('jwt') ||
+    msg.includes('pgrst301') ||
+    msg.includes('sub claim') ||
+    msg.includes('invalid token') ||
+    msg.includes('session_not_found')
+  );
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -26,80 +69,170 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [initializing, setInitializing] = useState(true);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [pendingPasswordSetup, setPendingPasswordSetup] = useState(false);
+
+  const mountedRef = useRef(true);
+  const coordinatorRef = useRef(new AccountSessionCoordinator());
 
   const loadProfileAndQuests = useCallback(async (userId: string) => {
+    const coordinator = coordinatorRef.current;
+    const ticket = coordinator.beginProfileLoad(userId);
     setProfileLoading(true);
     setProfileError(null);
+
     try {
       const ownProfile = await fetchOwnProfile(userId);
+      if (!mountedRef.current || !coordinator.isProfileTicketCurrent(ticket)) {
+        return;
+      }
       setProfile(ownProfile);
+
       if (ownProfile) {
         const quests = await syncActiveQuests();
+        if (
+          !mountedRef.current ||
+          !coordinator.isProfileTicketCurrent(ticket) ||
+          !coordinator.isQuestTicketCurrent(ticket)
+        ) {
+          return;
+        }
         setActiveQuests(quests);
       } else {
         setActiveQuests([]);
       }
     } catch (err) {
-      setProfileError(err instanceof Error ? err.message : 'Failed to load hunter profile.');
+      if (__DEV__) {
+        console.warn('[AuraRank Auth] loadProfileAndQuests error:', err);
+      }
+      if (!mountedRef.current || !coordinator.isProfileTicketCurrent(ticket)) {
+        return;
+      }
+      if (supabase && isAuthSessionError(err)) {
+        const { error: userErr } = await supabase.auth.getUser();
+        if (!mountedRef.current || !coordinator.isTicketAccountCurrent(ticket.epoch, userId)) {
+          return;
+        }
+        if (userErr && userErr.status && userErr.status >= 400 && userErr.status < 500) {
+          coordinator.signOut();
+          await supabase.auth.signOut({ scope: 'local' });
+          if (!mountedRef.current) return;
+          setSession(null);
+          setProfile(null);
+          setActiveQuests([]);
+          setPendingPasswordSetup(false);
+          setProfileError(null);
+          return;
+        }
+      }
+      setProfileError(extractErrorMessage(err, 'Failed to load hunter profile.'));
     } finally {
-      setProfileLoading(false);
+      if (mountedRef.current && coordinator.isProfileTicketCurrent(ticket)) {
+        setProfileLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
+    const coordinator = coordinatorRef.current;
     if (!supabase) {
       setInitializing(false);
-      return;
+      return () => {
+        mountedRef.current = false;
+      };
     }
 
-    let mounted = true;
+    const applySessionSnapshot = async (nextSession: Session | null, forceReload: boolean) => {
+      if (!mountedRef.current) return;
+      const nextUserId = nextSession?.user.id ?? null;
+      const { userChanged } = coordinator.applySessionUser(nextUserId);
+
+      if (userChanged) {
+        setProfile(null);
+        setActiveQuests([]);
+        setProfileError(null);
+        if (!nextUserId) {
+          setPendingPasswordSetup(false);
+          setProfileLoading(false);
+        }
+      }
+
+      setSession(nextSession);
+
+      if (nextUserId && (userChanged || forceReload)) {
+        await loadProfileAndQuests(nextUserId);
+      }
+    };
 
     supabase.auth.getSession().then(async ({ data }) => {
-      if (!mounted) return;
-      setSession(data.session);
-      if (data.session?.user.id) {
-        await loadProfileAndQuests(data.session.user.id);
+      // Never let a slower initial getSession overwrite a newer onAuthStateChange transition
+      if (!coordinator.hasSeenAuthEvent()) {
+        await applySessionSnapshot(data.session, false);
       }
-      if (mounted) setInitializing(false);
+      if (mountedRef.current) {
+        setInitializing(false);
+      }
     });
 
     const { data: subscription } = supabase.auth.onAuthStateChange(
-      async (_event, nextSession) => {
-        if (!mounted) return;
-        setSession(nextSession);
-        if (nextSession?.user.id) {
-          await loadProfileAndQuests(nextSession.user.id);
-        } else {
-          setProfile(null);
-          setActiveQuests([]);
-        }
+      async (event, nextSession) => {
+        if (!mountedRef.current) return;
+        coordinator.markAuthEventSeen();
+        const shouldReload = event === 'SIGNED_IN' || event === 'USER_UPDATED';
+        await applySessionSnapshot(nextSession, shouldReload);
       },
     );
 
     return () => {
-      mounted = false;
+      mountedRef.current = false;
       subscription.subscription.unsubscribe();
     };
   }, [loadProfileAndQuests]);
 
   const refreshProfile = useCallback(async () => {
-    if (session?.user.id) {
-      await loadProfileAndQuests(session.user.id);
+    const userId = coordinatorRef.current.getUserId();
+    if (userId) {
+      await loadProfileAndQuests(userId);
     }
-  }, [loadProfileAndQuests, session?.user.id]);
+  }, [loadProfileAndQuests]);
 
   const refreshQuests = useCallback(async () => {
-    if (!session?.user.id || !profile) return;
+    const coordinator = coordinatorRef.current;
+    const userId = coordinator.getUserId();
+    if (!userId || !profile || profile.id !== userId) return;
+    const ticket = coordinator.beginQuestLoad(userId);
     const quests = await syncActiveQuests();
+    if (!mountedRef.current || !coordinator.isQuestTicketCurrent(ticket)) {
+      return;
+    }
     setActiveQuests(quests);
-  }, [profile, session?.user.id]);
+  }, [profile]);
+
+  const refreshSession = useCallback(async () => {
+    if (!supabase) return;
+    const coordinator = coordinatorRef.current;
+    const accountEpoch = coordinator.getEpoch();
+    const targetUserId = coordinator.getUserId();
+    const { data } = await supabase.auth.refreshSession();
+    if (!mountedRef.current || accountEpoch !== coordinator.getEpoch()) return;
+
+    const refreshed = data.session ?? (await supabase.auth.getSession()).data.session;
+    if (!mountedRef.current || accountEpoch !== coordinator.getEpoch()) return;
+    if (refreshed && targetUserId && refreshed.user.id !== targetUserId) return;
+    setSession(refreshed);
+  }, []);
 
   const signOut = useCallback(async () => {
-    if (!supabase) return;
-    await supabase.auth.signOut();
-    setSession(null);
+    coordinatorRef.current.signOut();
+    setPendingPasswordSetup(false);
     setProfile(null);
     setActiveQuests([]);
+    setProfileError(null);
+    setProfileLoading(false);
+    setSession(null);
+
+    if (!supabase) return;
+    await supabase.auth.signOut();
   }, []);
 
   return (
@@ -112,8 +245,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         profileLoading,
         configError: supabaseConfigError,
         profileError,
+        pendingPasswordSetup,
+        setPendingPasswordSetup,
         refreshProfile,
         refreshQuests,
+        refreshSession,
         signOut,
       }}
     >

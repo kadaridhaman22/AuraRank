@@ -40,6 +40,7 @@ export interface WorkoutCompletionSummary {
   workingSets: number;
   totalVolumeKg: number;
   response: CompleteWorkoutResponse;
+  syncWarning?: string | null;
 }
 
 interface WorkoutSessionContextValue {
@@ -79,7 +80,9 @@ const WorkoutSessionContext = createContext<WorkoutSessionContextValue | undefin
 );
 
 export function WorkoutSessionProvider({ children }: { children: React.ReactNode }) {
-  const { refreshProfile, refreshQuests } = useAuth();
+  const { session: authSession, refreshProfile, refreshQuests } = useAuth();
+  const activeUserId = authSession?.user.id ?? null;
+
   const [session, setSession] = useState<ActiveWorkoutSession | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -89,33 +92,58 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
     null,
   );
   const submitLockRef = useRef(false);
+  const activeUserIdRef = useRef<string | null>(activeUserId);
+  const userEpochRef = useRef(0);
 
-  // Restore unfinished workout on app startup
+  // Scope and restore unfinished workout per authenticated user
   useEffect(() => {
-    let mounted = true;
-    loadActiveWorkoutSession(mobileStorage)
+    activeUserIdRef.current = activeUserId;
+    const epoch = ++userEpochRef.current;
+    submitLockRef.current = false;
+
+    setSession(null);
+    setElapsedSeconds(0);
+    setRestRemainingSeconds(0);
+    setRestTotalSeconds(0);
+    setLastCompletion(null);
+
+    if (!activeUserId) {
+      setRestoring(false);
+      return;
+    }
+
+    let cancelled = false;
+    setRestoring(true);
+
+    loadActiveWorkoutSession(mobileStorage, activeUserId)
       .then((restored) => {
-        if (!mounted) return;
+        if (cancelled || epoch !== userEpochRef.current) return;
         if (restored) {
           setSession(restored);
           setElapsedSeconds(getElapsedActiveSeconds(restored));
         }
       })
       .finally(() => {
-        if (mounted) setRestoring(false);
+        if (!cancelled && epoch === userEpochRef.current) {
+          setRestoring(false);
+        }
       });
-    return () => {
-      mounted = false;
-    };
-  }, []);
 
-  // Persist every active workout update locally
+    return () => {
+      cancelled = true;
+    };
+  }, [activeUserId]);
+
+  // Persist every active workout update scoped to its owner
   const updateAndPersist = useCallback(
     (updater: (prev: ActiveWorkoutSession) => ActiveWorkoutSession) => {
+      const ownerId = activeUserIdRef.current;
+      if (!ownerId) return;
       setSession((prev) => {
         if (!prev) return prev;
+        if (prev.ownerUserId && prev.ownerUserId !== ownerId) return prev;
         const next = updater(prev);
-        void saveActiveWorkoutSession(mobileStorage, next);
+        void saveActiveWorkoutSession(mobileStorage, next, ownerId);
         return next;
       });
     },
@@ -137,14 +165,23 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
   }, [session]);
 
   const startBlankWorkout = useCallback(async (title = 'Custom Workout') => {
+    const ownerId = activeUserIdRef.current;
+    const epoch = userEpochRef.current;
+    if (!ownerId) {
+      throw new Error('Sign in before starting a workout.');
+    }
     const next = createActiveWorkoutSession({
+      ownerUserId: ownerId,
       idempotencyKey: Crypto.randomUUID(),
       title,
       exercises: [],
     });
+    await saveActiveWorkoutSession(mobileStorage, next, ownerId);
+    if (epoch !== userEpochRef.current || activeUserIdRef.current !== ownerId) {
+      return;
+    }
     setLastCompletion(null);
     setSession(next);
-    await saveActiveWorkoutSession(mobileStorage, next);
   }, []);
 
   const startTemplateWorkout = useCallback(
@@ -153,15 +190,24 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
       title: string;
       exercises: TemplateExerciseSeed[];
     }) => {
+      const ownerId = activeUserIdRef.current;
+      const epoch = userEpochRef.current;
+      if (!ownerId) {
+        throw new Error('Sign in before starting a workout.');
+      }
       const next = createActiveWorkoutSession({
+        ownerUserId: ownerId,
         idempotencyKey: Crypto.randomUUID(),
         title: params.title,
         templateId: params.templateId,
         exercises: params.exercises,
       });
+      await saveActiveWorkoutSession(mobileStorage, next, ownerId);
+      if (epoch !== userEpochRef.current || activeUserIdRef.current !== ownerId) {
+        return;
+      }
       setLastCompletion(null);
       setSession(next);
-      await saveActiveWorkoutSession(mobileStorage, next);
     },
     [],
   );
@@ -224,8 +270,16 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
   }, []);
 
   const finishWorkout = useCallback(async (): Promise<WorkoutCompletionSummary> => {
+    const ownerId = activeUserIdRef.current;
+    const submitEpoch = userEpochRef.current;
+    if (!ownerId) {
+      throw new Error('Sign in before finishing a workout.');
+    }
     if (!session) {
       throw new Error('No active workout session.');
+    }
+    if (session.ownerUserId && session.ownerUserId !== ownerId) {
+      throw new Error('Active workout session belongs to a different account.');
     }
     if (submitLockRef.current) {
       throw new Error('Workout submission is already in progress.');
@@ -241,6 +295,7 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
         session,
         storage: mobileStorage,
         submitRpc: completeWorkout,
+        ownerUserId: ownerId,
         nowMs,
       });
 
@@ -259,28 +314,52 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
         workingSets: totals.workingSets,
         totalVolumeKg: totals.totalVolumeKg,
         response,
+        syncWarning: null,
       };
 
-      setLastCompletion(summary);
-      setSession(null);
-      setRestRemainingSeconds(0);
-      await refreshProfile();
-      await refreshQuests();
+      if (submitEpoch === userEpochRef.current && activeUserIdRef.current === ownerId) {
+        setSession(null);
+        setRestRemainingSeconds(0);
+
+        // Refresh profile & quests separately so a refresh failure never masquerades as a failed workout save
+        const [profileRes, questsRes] = await Promise.allSettled([
+          refreshProfile(),
+          refreshQuests(),
+        ]);
+        if (profileRes.status === 'rejected' || questsRes.status === 'rejected') {
+          summary.syncWarning =
+            'Workout saved! Dashboard stats or quests could not refresh right now and will sync on your next refresh.';
+        }
+
+        if (submitEpoch === userEpochRef.current && activeUserIdRef.current === ownerId) {
+          setLastCompletion(summary);
+        }
+      }
+
       return summary;
     } catch (err) {
-      // Reload persisted failed session (with preserved pendingSubmission & lastSubmitError)
-      const reloaded = await loadActiveWorkoutSession(mobileStorage);
-      if (reloaded) {
-        setSession(reloaded);
+      // Only reload the persisted session if the same account is still signed in
+      if (submitEpoch === userEpochRef.current && activeUserIdRef.current === ownerId) {
+        const reloaded = await loadActiveWorkoutSession(mobileStorage, ownerId);
+        if (
+          reloaded &&
+          submitEpoch === userEpochRef.current &&
+          activeUserIdRef.current === ownerId
+        ) {
+          setSession(reloaded);
+        }
       }
       throw err;
     } finally {
-      submitLockRef.current = false;
+      if (submitEpoch === userEpochRef.current) {
+        submitLockRef.current = false;
+      }
     }
   }, [refreshProfile, refreshQuests, session]);
 
   const cancelWorkout = useCallback(async () => {
-    await clearActiveWorkoutSession(mobileStorage);
+    const ownerId = activeUserIdRef.current;
+    await clearActiveWorkoutSession(mobileStorage, ownerId);
     setSession(null);
     setRestRemainingSeconds(0);
   }, []);

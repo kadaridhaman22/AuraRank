@@ -35,24 +35,45 @@ export function WorkoutHubScreen() {
   const [loading, setLoading] = useState(true);
   const [startingId, setStartingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const loadSeqRef = React.useRef(0);
+  const profileId = profile?.id ?? null;
+  const profileIdRef = React.useRef<string | null>(profileId);
+
+  React.useEffect(() => {
+    profileIdRef.current = profileId;
+    loadSeqRef.current += 1;
+    setTemplates([]);
+    setHistory([]);
+    setError(null);
+    setStartingId(null);
+  }, [profileId]);
 
   const loadData = useCallback(async () => {
-    if (!profile) return;
+    if (!profileId) {
+      setLoading(false);
+      return;
+    }
+    const targetId = profileId;
+    const reqSeq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const [tpls, recent] = await Promise.all([
         fetchWorkoutTemplates(),
-        fetchRecentWorkouts(profile.id, 5),
+        fetchRecentWorkouts(targetId, 5),
       ]);
+      if (reqSeq !== loadSeqRef.current || targetId !== profileIdRef.current) return;
       setTemplates(tpls);
       setHistory(recent);
     } catch (err) {
+      if (reqSeq !== loadSeqRef.current || targetId !== profileIdRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load workouts.');
     } finally {
-      setLoading(false);
+      if (reqSeq === loadSeqRef.current && targetId === profileIdRef.current) {
+        setLoading(false);
+      }
     }
-  }, [profile]);
+  }, [profileId]);
 
   useEffect(() => {
     void loadData();
@@ -245,7 +266,7 @@ export function WorkoutHubScreen() {
                 />
               </View>
               <Text style={styles.meta}>
-                {formatDurationClock(w.duration_seconds)} •{' '}
+                {formatDurationClock(w.active_seconds)} active • {formatDurationClock(w.duration_seconds)} total •{' '}
                 {new Date(w.ended_at).toLocaleDateString()} •{' '}
                 {capitalizeLabel(w.validation_status)}
               </Text>

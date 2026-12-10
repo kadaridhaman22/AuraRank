@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -42,6 +42,13 @@ export function ActiveWorkoutScreen() {
   const [pickerVisible, setPickerVisible] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const activeSessionKey = session?.idempotencyKey ?? null;
+  useEffect(() => {
+    setSubmitError(null);
+    setFinishing(false);
+    setPickerVisible(false);
+  }, [activeSessionKey]);
 
   if (!session) {
     return (

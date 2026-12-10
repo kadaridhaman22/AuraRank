@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CompleteWorkoutRequestSchema,
   CompleteWorkoutResponseSchema,
+  CreateCustomWorkoutTemplateRequestSchema,
   InitializeProfileRequestSchema,
   getLevelProgressRatio,
   rankTierForLevel,
@@ -28,6 +29,8 @@ describe('AuraRank core schemas & progression previews', () => {
       p_title: 'Test Session',
       p_started_at: '2026-12-04T10:00:00Z',
       p_ended_at: '2026-12-04T10:45:00Z',
+      p_active_seconds: 2700,
+      p_paused_seconds: 0,
       p_sets: [
         {
           exercise_id: '22222222-2222-4222-8222-222222222222',
@@ -37,14 +40,56 @@ describe('AuraRank core schemas & progression previews', () => {
     });
 
     expect(res.success).toBe(false);
+    if (!res.success) {
+      expect(res.error.issues[0]?.message).toBe(
+        'Each set must include reps or duration_seconds.',
+      );
+      expect(res.error.issues[0]?.path).toEqual(['p_sets', 0]);
+    }
   });
 
-  it('validates complete_workout request & response contracts', () => {
+  it('rejects workouts exceeding the 4-hour wall cap or mismatched split timing', () => {
+    const overWall = CompleteWorkoutRequestSchema.safeParse({
+      p_idempotency_key: '11111111-1111-4111-8111-111111111111',
+      p_title: 'Marathon Pause',
+      p_started_at: '2026-12-04T10:00:00Z',
+      p_ended_at: '2026-12-04T14:30:00Z',
+      p_active_seconds: 1800,
+      p_paused_seconds: 14400,
+      p_sets: [{ exercise_id: '22222222-2222-4222-8222-222222222222', reps: 10 }],
+    });
+    expect(overWall.success).toBe(false);
+    if (!overWall.success) {
+      expect(overWall.error.issues[0]?.message).toBe(
+        'Total workout duration must be between 1 minute and 4 hours.',
+      );
+    }
+
+    const mismatched = CompleteWorkoutRequestSchema.safeParse({
+      p_idempotency_key: '11111111-1111-4111-8111-111111111111',
+      p_title: 'Mismatched Timing',
+      p_started_at: '2026-12-04T10:00:00Z',
+      p_ended_at: '2026-12-04T10:30:00Z',
+      p_active_seconds: 1200,
+      p_paused_seconds: 100,
+      p_sets: [{ exercise_id: '22222222-2222-4222-8222-222222222222', reps: 10 }],
+    });
+    expect(mismatched.success).toBe(false);
+    if (!mismatched.success) {
+      expect(mismatched.error.issues[0]?.message).toBe(
+        'Active and paused seconds must match wall duration within 1 second.',
+      );
+    }
+  });
+
+  it('validates complete_workout & custom routine request contracts', () => {
     const req = CompleteWorkoutRequestSchema.parse({
       p_idempotency_key: '11111111-1111-4111-8111-111111111111',
       p_title: 'Home Circuit',
       p_started_at: '2026-12-04T10:00:00+05:30',
       p_ended_at: '2026-12-04T10:35:00+05:30',
+      p_active_seconds: 1500,
+      p_paused_seconds: 600,
       p_sets: [
         {
           exercise_id: '22222222-2222-4222-8222-222222222222',
@@ -76,6 +121,21 @@ describe('AuraRank core schemas & progression previews', () => {
     });
 
     expect(resp.xp_awarded).toBe(140);
+
+    const routine = CreateCustomWorkoutTemplateRequestSchema.parse({
+      p_title: 'Upper Split',
+      p_environment: 'gym',
+      p_difficulty: 'beginner',
+      p_exercises: [
+        {
+          exercise_id: '22222222-2222-4222-8222-222222222222',
+          target_sets: 3,
+          target_reps_min: 10,
+          rest_seconds: 90,
+        },
+      ],
+    });
+    expect(routine.p_exercises).toHaveLength(1);
   });
 
   it('matches SQL level and rank formulas', () => {

@@ -1,11 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
 import React from 'react';
+import { useAuth } from '@/src/hooks/useAuthSession';
 import { colors } from '@/src/theme/tokens';
 
 export default function TabLayout() {
+  const { profile } = useAuth();
+
   return (
     <Tabs
+      key={profile?.id ?? 'no-profile'}
       screenOptions={{
         tabBarActiveTintColor: colors.crimsonBright,
         tabBarInactiveTintColor: colors.textMuted,

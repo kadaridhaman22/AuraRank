@@ -31,7 +31,9 @@ Atomic workout save + anti-cheat + XP + PRs + streaks + quests + achievements.
   - `p_idempotency_key: string` (client UUID generated once per completed workout)
   - `p_title: string`
   - `p_started_at: string` (ISO-8601 UTC)
-  - `p_ended_at: string` (ISO-8601 UTC)
+  - `p_ended_at: string` (ISO-8601 UTC; wall-clock end)
+  - `p_active_seconds: integer` (60..14400; active workout time)
+  - `p_paused_seconds: integer` (nonnegative; active + paused must match wall duration within 1 second). For backward-compatible direct callers, omitting both uses wall duration as active and 0 paused; supplying only one is rejected.
   - `p_template_id?: string | null`
   - `p_sets: Array<{ exercise_id: string; reps?: number | null; weight_kg?: number; duration_seconds?: number | null; is_warmup?: boolean }>`
 - **Returns:**
@@ -52,3 +54,8 @@ Atomic workout save + anti-cheat + XP + PRs + streaks + quests + achievements.
 ## 8. `evolve_character`
 - **Params:** `{ p_user_character_id: string }`
 - **Returns:** `{ status: 'evolved', new_stage, stage_title, asset_key }`
+
+## 9. `create_custom_workout_template`
+Atomic custom routine creation (inserts `workout_templates` + `workout_template_exercises` in one transaction).
+- **Params:** `{ p_title: string, p_description?: string, p_environment: 'gym' | 'home' | 'any', p_difficulty: 'beginner' | 'intermediate' | 'advanced', p_exercises: Array<{ exercise_id, target_sets, target_reps_min?, target_reps_max?, target_duration_seconds?, rest_seconds }> }`
+- **Returns:** Created `WorkoutTemplate` row JSON object.
