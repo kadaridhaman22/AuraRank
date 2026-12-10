@@ -272,6 +272,68 @@ BEGIN
     RAISE EXCEPTION 'ATOMICITY FAILURE: orphan workout_templates row remained (%)', v_tpl_count;
   END IF;
 
+  -- Atomic custom routine creation + update + rollback check (migration 0009)
+  DECLARE
+    v_created_tpl JSONB;
+    v_created_tpl_id UUID;
+    v_updated_tpl JSONB;
+    v_saved_title TEXT;
+    v_saved_ex_count INT;
+  BEGIN
+    v_created_tpl := public.create_custom_workout_template(
+      'Custom Push Alpha',
+      'Initial routine',
+      'gym',
+      'beginner',
+      jsonb_build_array(
+        jsonb_build_object('exercise_id', v_ex_pushup, 'target_sets', 3, 'target_reps_min', 10, 'rest_seconds', 60)
+      )
+    );
+    v_created_tpl_id := (v_created_tpl->>'id')::UUID;
+
+    v_updated_tpl := public.update_custom_workout_template(
+      v_created_tpl_id,
+      'Custom Push Beta',
+      'Updated routine',
+      'home',
+      'intermediate',
+      jsonb_build_array(
+        jsonb_build_object('exercise_id', v_ex_squat, 'target_sets', 4, 'target_reps_min', 8, 'rest_seconds', 90),
+        jsonb_build_object('exercise_id', v_ex_plank, 'target_sets', 2, 'target_duration_seconds', 45, 'rest_seconds', 60)
+      )
+    );
+    IF (v_updated_tpl->>'title') <> 'Custom Push Beta' THEN
+      RAISE EXCEPTION 'Expected updated routine title Custom Push Beta, got %', v_updated_tpl;
+    END IF;
+
+    -- Invalid second exercise on update must roll back title & exercise list atomically
+    v_rejected := FALSE;
+    BEGIN
+      PERFORM public.update_custom_workout_template(
+        v_created_tpl_id,
+        'Should Not Persist',
+        'Bad update',
+        'gym',
+        'advanced',
+        jsonb_build_array(
+          jsonb_build_object('exercise_id', v_ex_pushup, 'target_sets', 3, 'target_reps_min', 12, 'rest_seconds', 60),
+          jsonb_build_object('exercise_id', '99999999-9999-4999-8999-999999999999', 'target_sets', 3, 'target_reps_min', 10, 'rest_seconds', 60)
+        )
+      );
+    EXCEPTION WHEN OTHERS THEN
+      v_rejected := TRUE;
+    END;
+    IF NOT v_rejected THEN
+      RAISE EXCEPTION 'Expected invalid exercise_id failure on update_custom_workout_template';
+    END IF;
+
+    SELECT title INTO v_saved_title FROM public.workout_templates WHERE id = v_created_tpl_id;
+    SELECT COUNT(*) INTO v_saved_ex_count FROM public.workout_template_exercises WHERE template_id = v_created_tpl_id;
+    IF v_saved_title <> 'Custom Push Beta' OR v_saved_ex_count <> 2 THEN
+      RAISE EXCEPTION 'ATOMICITY FAILURE on update_custom_workout_template: title=% ex_count=%', v_saved_title, v_saved_ex_count;
+    END IF;
+  END;
+
   -- Character progression guard: level-1 companion cannot evolve prematurely
   v_rejected := FALSE;
   v_err_msg := NULL;
@@ -398,6 +460,34 @@ BEGIN
   IF (v_user_b_init->>'status') <> 'initialized' THEN
     RAISE EXCEPTION 'Expected expanded starter character onboarding to succeed, got %', v_user_b_init;
   END IF;
+
+  -- User B cannot update User A's custom workout template via update_custom_workout_template
+  DECLARE
+    v_user_a_tpl_id UUID;
+    v_ex_pushup UUID;
+    v_rejected BOOLEAN := FALSE;
+  BEGIN
+    SELECT id INTO v_ex_pushup FROM public.exercises WHERE slug = 'push-up';
+    -- Temporarily read User A's custom template ID isn't visible under RLS, so look up official template to ensure official routines cannot be modified
+    SELECT id INTO v_user_a_tpl_id FROM public.workout_templates WHERE is_official = TRUE LIMIT 1;
+    BEGIN
+      PERFORM public.update_custom_workout_template(
+        v_user_a_tpl_id,
+        'Hijacked Official',
+        'Nope',
+        'gym',
+        'beginner',
+        jsonb_build_array(
+          jsonb_build_object('exercise_id', v_ex_pushup, 'target_sets', 3, 'target_reps_min', 10, 'rest_seconds', 60)
+        )
+      );
+    EXCEPTION WHEN OTHERS THEN
+      v_rejected := TRUE;
+    END;
+    IF NOT v_rejected THEN
+      RAISE EXCEPTION 'SECURITY FAILURE: update_custom_workout_template modified official routine';
+    END IF;
+  END;
 END;
 $$;
 

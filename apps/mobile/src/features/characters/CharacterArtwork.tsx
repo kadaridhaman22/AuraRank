@@ -47,6 +47,7 @@ export function CharacterArtwork({
   const resolution = resolveCharacterStageAsset(assetKey);
   const initial = characterName.trim().charAt(0).toUpperCase();
   const artworkSource = resolution.slot?.source ?? null;
+  const crest = resolution.slot ? CREST_BY_CHARACTER[resolution.slot.characterSlug] ?? '✦' : initial || '✦';
   const reducedMotion = useReducedMotion();
   const shouldAnimate = animated && !reducedMotion;
 
@@ -178,28 +179,36 @@ export function CharacterArtwork({
   return (
     <View
       accessible
-      accessibilityLabel={`${characterName}, stage ${stageNumber}, art placeholder`}
-      style={[styles.frame, compact ? styles.compact : styles.full]}
+      accessibilityLabel={`${characterName}, stage ${stageNumber}, artwork pending`}
+      style={[styles.frame, styles.pendingFrame, compact ? styles.compact : styles.full, { borderColor: auraPalette.border }]}
     >
-      <Animated.View style={[styles.auraOuter, shouldAnimate && auraFrameStyle]} />
-      <Animated.View style={[styles.auraInner, shouldAnimate && portraitAnimatedStyle]} />
-      <View style={styles.sigil}>
+      <Animated.View style={[styles.auraOuter, { borderColor: auraPalette.border }, shouldAnimate && auraFrameStyle]} />
+      <Animated.View style={[styles.auraInner, { borderColor: auraPalette.border }, shouldAnimate && portraitAnimatedStyle]} />
+      <View style={[styles.sigil, { borderColor: auraPalette.border }]}>
+        <Text style={[styles.crest, { color: auraPalette.border }]}>{crest}</Text>
+        <View style={[styles.crestDivider, { backgroundColor: auraPalette.border }]} />
         <Text style={styles.initial}>{initial || '?'}</Text>
       </View>
-      {!hideStageOverlay ? (
-        <View style={styles.placeholderCopy}>
-          <Text style={styles.placeholderLabel}>ART PLACEHOLDER</Text>
-          {resolution.isFallback ? (
-            <Text style={styles.fallbackLabel}>MISSING OR UNKNOWN KEY</Text>
-          ) : null}
+      <View style={styles.placeholderCopy}>
+        <Text style={styles.placeholderLabel}>ARTWORK PENDING</Text>
+        {resolution.isFallback ? <Text style={styles.fallbackLabel}>UNKNOWN CHARACTER</Text> : null}
+        {!hideStageOverlay ? (
           <Text numberOfLines={1} style={styles.stageLabel}>
             {stageTitle} · STAGE {stageNumber}
           </Text>
-        </View>
-      ) : null}
+        ) : null}
+      </View>
     </View>
   );
 }
+
+const CREST_BY_CHARACTER: Record<string, string> = {
+  'aria-sage': '✦',
+  'nyra-dawnweaver': '☼',
+  'mira-verdantscout': '❧',
+  'elara-moonblade': '☾',
+  'talia-frostoracle': '❄',
+};
 
 const styles = StyleSheet.create({
   frame: {
@@ -264,7 +273,7 @@ const styles = StyleSheet.create({
     aspectRatio: 1,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: colors.crimsonBright,
+    borderColor: colors.cyan,
     opacity: 0.35,
   },
   auraInner: {
@@ -273,20 +282,30 @@ const styles = StyleSheet.create({
     aspectRatio: 1,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: colors.amber,
+    borderColor: colors.cyan,
     opacity: 0.5,
   },
   sigil: {
-    width: '42%',
+    width: '48%',
     aspectRatio: 1,
-    borderRadius: 999,
+    borderRadius: radii.md,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surfaceElevated,
-    borderColor: colors.borderStrong,
+    gap: 1,
+    backgroundColor: 'rgba(9, 11, 16, 0.84)',
+    borderColor: colors.cyan,
     borderWidth: 1,
   },
-  initial: { ...typography.h1, color: colors.textPrimary },
+  crest: { fontSize: 23, fontWeight: '800' },
+  crestDivider: { width: 22, height: 1, opacity: 0.8 },
+  initial: { ...typography.h1, color: colors.textPrimary, fontSize: 20 },
+  pendingFrame: {
+    backgroundColor: '#090B10',
+    shadowColor: colors.cyan,
+    shadowOpacity: 0.2,
+    shadowRadius: 14,
+    elevation: 5,
+  },
   placeholderCopy: {
     position: 'absolute',
     left: spacing.xs,
@@ -302,7 +321,8 @@ const styles = StyleSheet.create({
     ...typography.caption,
     color: colors.amber,
     fontWeight: '800',
-    letterSpacing: 0.7,
+    letterSpacing: 0.5,
+    fontSize: 9,
   },
   fallbackLabel: {
     ...typography.caption,

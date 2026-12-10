@@ -11,6 +11,8 @@ interface ScreenContainerProps {
 export function ScreenContainer({ children, scroll = true }: ScreenContainerProps) {
   return (
     <SafeAreaView style={styles.safe} edges={['left', 'right', 'bottom']}>
+      <View pointerEvents="none" style={styles.glowTopRight} />
+      <View pointerEvents="none" style={styles.glowBottomLeft} />
       {scroll ? (
         <ScrollView
           style={styles.flex}
@@ -28,8 +30,28 @@ export function ScreenContainer({ children, scroll = true }: ScreenContainerProp
 
 const styles = StyleSheet.create({
   safe: {
+    position: 'relative',
     flex: 1,
     backgroundColor: colors.bgPrimary,
+    overflow: 'hidden',
+  },
+  glowTopRight: {
+    position: 'absolute',
+    top: -110,
+    right: -90,
+    width: 260,
+    height: 260,
+    borderRadius: 999,
+    backgroundColor: 'rgba(225, 29, 72, 0.08)',
+  },
+  glowBottomLeft: {
+    position: 'absolute',
+    bottom: -120,
+    left: -100,
+    width: 280,
+    height: 280,
+    borderRadius: 999,
+    backgroundColor: 'rgba(56, 189, 248, 0.06)',
   },
   flex: {
     flex: 1,

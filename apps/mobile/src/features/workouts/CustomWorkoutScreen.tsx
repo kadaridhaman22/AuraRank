@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { Exercise, TemplateDifficulty, TemplateEnvironment } from '@aurarank/core';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
@@ -8,7 +8,12 @@ import { SystemCard } from '@/src/components/SystemCard';
 import { SystemInput } from '@/src/components/SystemInput';
 import { SystemTag } from '@/src/components/SystemBadge';
 import { ExercisePickerModal } from '@/src/features/workouts/ExercisePickerModal';
-import { createCustomWorkoutTemplate } from '@/src/services/supabase/api';
+import {
+  createCustomWorkoutTemplate,
+  fetchCustomWorkoutTemplate,
+  fetchWorkoutTemplateExercises,
+  updateCustomWorkoutTemplate,
+} from '@/src/services/supabase/api';
 import { useAuth } from '@/src/hooks/useAuthSession';
 import { useWorkoutSession } from '@/src/hooks/useWorkoutSession';
 import { colors, radii, spacing, typography } from '@/src/theme/tokens';
@@ -23,7 +28,12 @@ interface DraftExercise {
   restSeconds: number;
 }
 
-export function CustomWorkoutScreen() {
+interface CustomWorkoutScreenProps {
+  /** When set, the screen edits this user's existing routine instead of creating one. */
+  editTemplateId?: string | null;
+}
+
+export function CustomWorkoutScreen({ editTemplateId = null }: CustomWorkoutScreenProps) {
   const router = useRouter();
   const { profile } = useAuth();
   const { startTemplateWorkout } = useWorkoutSession();
@@ -36,6 +46,53 @@ export function CustomWorkoutScreen() {
   const [pickerVisible, setPickerVisible] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  // The route is keyed by template id, so each edit starts from a fresh mount
+  const [loadingTemplate, setLoadingTemplate] = useState(Boolean(editTemplateId));
+  const isEditRoute = Boolean(editTemplateId);
+
+  useEffect(() => {
+    if (!editTemplateId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [tpl, rows] = await Promise.all([
+          fetchCustomWorkoutTemplate(editTemplateId),
+          fetchWorkoutTemplateExercises(editTemplateId),
+        ]);
+        if (cancelled) return;
+        if (!tpl || tpl.is_official) {
+          setError('This routine cannot be edited.');
+          return;
+        }
+        setTitle(tpl.title);
+        setDescription(tpl.description);
+        setEnvironment(tpl.environment);
+        setDifficulty(tpl.difficulty);
+        setItems(
+          rows.map(({ templateExercise, exercise }) => ({
+            localId: templateExercise.id,
+            exercise,
+            targetSets: templateExercise.target_sets,
+            targetRepsMin: templateExercise.target_reps_min,
+            targetDurationSeconds: templateExercise.target_duration_seconds,
+            restSeconds: templateExercise.rest_seconds,
+          })),
+        );
+        setEditingId(tpl.id);
+        setError(null);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Unable to load this routine.');
+        }
+      } finally {
+        if (!cancelled) setLoadingTemplate(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [editTemplateId]);
 
   const handleAddExercise = (exercise: Exercise) => {
     const isTimed = exercise.category === 'cardio';
@@ -64,6 +121,12 @@ export function CustomWorkoutScreen() {
     if (!profile) return;
     setError(null);
 
+    // Never fall back to creating a new routine when the edit target failed to load.
+    if (isEditRoute && !editingId) {
+      setError('This routine is still loading or cannot be edited.');
+      return;
+    }
+
     if (title.trim().length < 2) {
       setError('Routine title must be at least 2 characters.');
       return;
@@ -75,6 +138,25 @@ export function CustomWorkoutScreen() {
 
     setSaving(true);
     try {
+      if (editingId) {
+        await updateCustomWorkoutTemplate(editingId, {
+          userId: profile.id,
+          title,
+          description,
+          environment,
+          difficulty,
+          exercises: items.map((it) => ({
+            exerciseId: it.exercise.id,
+            targetSets: it.targetSets,
+            targetRepsMin: it.targetRepsMin,
+            targetDurationSeconds: it.targetDurationSeconds,
+            restSeconds: it.restSeconds,
+          })),
+        });
+        router.back();
+        return;
+      }
+
       const created = await createCustomWorkoutTemplate({
         userId: profile.id,
         title,
@@ -117,8 +199,14 @@ export function CustomWorkoutScreen() {
     <ScreenContainer>
       <View style={styles.header}>
         <SystemTag label="CUSTOM ROUTINE" tone="cyan" />
-        <Text style={styles.title}>Build Custom Workout</Text>
+        <Text style={styles.title}>
+          {isEditRoute ? 'Edit Custom Workout' : 'Build Custom Workout'}
+        </Text>
       </View>
+
+      {loadingTemplate ? (
+        <ActivityIndicator color={colors.crimsonBright} style={styles.loader} />
+      ) : null}
 
       <SystemCard>
         <SystemInput
@@ -236,17 +324,28 @@ export function CustomWorkoutScreen() {
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
-      <SystemButton
-        label="Save & Start Workout"
-        loading={saving}
-        onPress={() => handleSave(true)}
-      />
-      <SystemButton
-        label="Save Routine Only"
-        variant="secondary"
-        disabled={saving}
-        onPress={() => handleSave(false)}
-      />
+      {isEditRoute ? (
+        <SystemButton
+          label="Save Changes"
+          loading={saving}
+          disabled={loadingTemplate || !editingId}
+          onPress={() => handleSave(false)}
+        />
+      ) : (
+        <>
+          <SystemButton
+            label="Save & Start Workout"
+            loading={saving}
+            onPress={() => handleSave(true)}
+          />
+          <SystemButton
+            label="Save Routine Only"
+            variant="secondary"
+            disabled={saving}
+            onPress={() => handleSave(false)}
+          />
+        </>
+      )}
       <SystemButton label="Back" variant="ghost" onPress={() => router.back()} />
 
       <ExercisePickerModal
@@ -291,4 +390,5 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   error: { ...typography.caption, color: colors.crimsonBright, textAlign: 'center' },
+  loader: { marginVertical: spacing.lg },
 });

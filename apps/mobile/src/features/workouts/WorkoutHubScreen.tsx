@@ -1,12 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import type { WorkoutSession, WorkoutTemplate } from '@aurarank/core';
+import { ALREADY_SAVED_NOTICE, type WorkoutSession, type WorkoutTemplate } from '@aurarank/core';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { SystemButton } from '@/src/components/SystemButton';
 import { SystemCard } from '@/src/components/SystemCard';
 import { SystemTag } from '@/src/components/SystemBadge';
+import { PendingSyncBanner } from '@/src/features/workouts/PendingSyncBanner';
 import {
+  deleteCustomWorkoutTemplate,
   fetchRecentWorkouts,
   fetchWorkoutTemplateExercises,
   fetchWorkoutTemplates,
@@ -27,6 +29,9 @@ export function WorkoutHubScreen() {
     startBlankWorkout,
     startTemplateWorkout,
     cancelWorkout,
+    finishWorkout,
+    unlockPendingSubmission,
+    submitting,
   } = useWorkoutSession();
 
   const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
@@ -34,18 +39,34 @@ export function WorkoutHubScreen() {
   const [filter, setFilter] = useState<TemplateFilter>('all');
   const [loading, setLoading] = useState(true);
   const [startingId, setStartingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState(false);
+  const [unlockNotice, setUnlockNotice] = useState<string | null>(null);
   const loadSeqRef = React.useRef(0);
   const profileId = profile?.id ?? null;
   const profileIdRef = React.useRef<string | null>(profileId);
 
-  React.useEffect(() => {
-    profileIdRef.current = profileId;
-    loadSeqRef.current += 1;
+  // Clear profile-scoped state during render when the profile changes (no effect needed)
+  const [trackedProfileId, setTrackedProfileId] = useState(profileId);
+  if (trackedProfileId !== profileId) {
+    setTrackedProfileId(profileId);
     setTemplates([]);
     setHistory([]);
     setError(null);
+    setActionError(null);
+    setRetryError(null);
+    setUnlockNotice(null);
+    setUnlocking(false);
     setStartingId(null);
+    setDeletingId(null);
+  }
+
+  React.useEffect(() => {
+    profileIdRef.current = profileId;
+    loadSeqRef.current += 1;
   }, [profileId]);
 
   const loadData = useCallback(async () => {
@@ -75,10 +96,7 @@ export function WorkoutHubScreen() {
     }
   }, [profileId]);
 
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
-
+  // useFocusEffect loads on mount, on focus, and whenever loadData changes (profile switch)
   useFocusEffect(
     useCallback(() => {
       void loadData();
@@ -99,9 +117,12 @@ export function WorkoutHubScreen() {
       void action();
       return;
     }
+    const hasUnsynced = Boolean(session.pendingSubmission);
     Alert.alert(
       'Active Workout Exists',
-      `You already have "${session.title}" in progress. Replace it with a new session?`,
+      hasUnsynced
+        ? `"${session.title}" has not synced yet. Replacing it will permanently discard its sets.`
+        : `You already have "${session.title}" in progress. Replace it with a new session?`,
       [
         { text: 'Keep Current', style: 'cancel' },
         {
@@ -148,8 +169,80 @@ export function WorkoutHubScreen() {
     });
   };
 
+  const handleRetrySync = async () => {
+    setRetryError(null);
+    try {
+      await finishWorkout();
+      router.replace('/workout/summary');
+    } catch (err) {
+      setRetryError(err instanceof Error ? err.message : 'Sync failed. Your sets are still saved.');
+    }
+  };
+
+  const handleUnlockAndEdit = async () => {
+    setRetryError(null);
+    setUnlockNotice(null);
+    setUnlocking(true);
+    try {
+      const result = await unlockPendingSubmission();
+      if (result.status === 'already_saved') {
+        setUnlockNotice(ALREADY_SAVED_NOTICE);
+        return;
+      }
+      router.push('/workout/active');
+    } catch (err) {
+      setRetryError(err instanceof Error ? err.message : 'Unable to unlock this workout.');
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
+  const handleEditTemplate = (tpl: WorkoutTemplate) => {
+    router.push({ pathname: '/workout/custom', params: { templateId: tpl.id } });
+  };
+
+  const handleDeleteTemplate = async (tpl: WorkoutTemplate) => {
+    setActionError(null);
+    setDeletingId(tpl.id);
+    try {
+      await deleteCustomWorkoutTemplate(tpl.id);
+      setTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to delete routine.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const confirmDeleteTemplate = (tpl: WorkoutTemplate) => {
+    Alert.alert(
+      'Delete Routine?',
+      `"${tpl.title}" will be removed. Your past workouts stay in history.`,
+      [
+        { text: 'Keep', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            void handleDeleteTemplate(tpl);
+          },
+        },
+      ],
+    );
+  };
+
   return (
     <ScreenContainer>
+      <PendingSyncBanner
+        session={session}
+        submitting={submitting}
+        unlocking={unlocking}
+        errorOverride={retryError}
+        notice={unlockNotice}
+        onRetry={() => void handleRetrySync()}
+        onUnlock={() => void handleUnlockAndEdit()}
+      />
+
       {session ? (
         <SystemCard accent="amber">
           <View style={styles.row}>
@@ -213,6 +306,12 @@ export function WorkoutHubScreen() {
         })}
       </View>
 
+      {actionError ? (
+        <SystemCard>
+          <Text style={styles.error}>{actionError}</Text>
+        </SystemCard>
+      ) : null}
+
       {loading ? (
         <ActivityIndicator color={colors.crimsonBright} style={styles.loader} />
       ) : error ? (
@@ -226,51 +325,88 @@ export function WorkoutHubScreen() {
           </Text>
         </SystemCard>
       ) : (
-        filteredTemplates.map((tpl) => (
-          <SystemCard key={tpl.id}>
-            <View style={styles.row}>
-              <Text style={styles.tplTitle}>{tpl.title}</Text>
-              <SystemTag
-                label={capitalizeLabel(tpl.environment)}
-                tone={tpl.environment === 'gym' ? 'cyan' : 'emerald'}
+        filteredTemplates.map((tpl) => {
+          const inActiveSession = session?.templateId === tpl.id;
+          return (
+            <SystemCard key={tpl.id}>
+              <View style={styles.row}>
+                <Text style={styles.tplTitle}>{tpl.title}</Text>
+                <SystemTag
+                  label={capitalizeLabel(tpl.environment)}
+                  tone={tpl.environment === 'gym' ? 'cyan' : 'emerald'}
+                />
+              </View>
+              {tpl.description ? <Text style={styles.body}>{tpl.description}</Text> : null}
+              <View style={styles.metaRow}>
+                <SystemTag label={capitalizeLabel(tpl.difficulty)} />
+                <SystemTag
+                  label={tpl.is_official ? 'Official' : 'Custom'}
+                  tone={tpl.is_official ? 'amber' : 'neutral'}
+                />
+              </View>
+              <SystemButton
+                label="Start Session"
+                variant="secondary"
+                loading={startingId === tpl.id}
+                onPress={() => handleStartTemplate(tpl)}
               />
-            </View>
-            {tpl.description ? <Text style={styles.body}>{tpl.description}</Text> : null}
-            <View style={styles.metaRow}>
-              <SystemTag label={capitalizeLabel(tpl.difficulty)} />
-              <SystemTag
-                label={tpl.is_official ? 'Official' : 'Custom'}
-                tone={tpl.is_official ? 'amber' : 'neutral'}
-              />
-            </View>
-            <SystemButton
-              label="Start Session"
-              variant="secondary"
-              loading={startingId === tpl.id}
-              onPress={() => handleStartTemplate(tpl)}
-            />
-          </SystemCard>
-        ))
+              {!tpl.is_official ? (
+                <>
+                  <View style={styles.ownerRow}>
+                    <View style={styles.ctaCol}>
+                      <SystemButton
+                        label="Edit Routine"
+                        variant="ghost"
+                        onPress={() => handleEditTemplate(tpl)}
+                      />
+                    </View>
+                    <View style={styles.ctaCol}>
+                      <SystemButton
+                        label="Delete"
+                        variant="ghost"
+                        loading={deletingId === tpl.id}
+                        disabled={inActiveSession}
+                        onPress={() => confirmDeleteTemplate(tpl)}
+                      />
+                    </View>
+                  </View>
+                  {inActiveSession ? (
+                    <Text style={styles.meta}>
+                      Finish or cancel the active session to delete this routine.
+                    </Text>
+                  ) : null}
+                </>
+              ) : null}
+            </SystemCard>
+          );
+        })
       )}
 
       {history.length > 0 ? (
         <View style={styles.historySection}>
           <Text style={styles.sectionHeading}>Recent Sessions</Text>
           {history.map((w) => (
-            <SystemCard key={w.id}>
-              <View style={styles.row}>
-                <Text style={styles.tplTitle}>{w.title}</Text>
-                <SystemTag
-                  label={`+${w.xp_awarded} XP`}
-                  tone={w.xp_awarded > 0 ? 'emerald' : 'neutral'}
-                />
-              </View>
-              <Text style={styles.meta}>
-                {formatDurationClock(w.active_seconds)} active • {formatDurationClock(w.duration_seconds)} total •{' '}
-                {new Date(w.ended_at).toLocaleDateString()} •{' '}
-                {capitalizeLabel(w.validation_status)}
-              </Text>
-            </SystemCard>
+            <Pressable
+              key={w.id}
+              accessibilityRole="button"
+              onPress={() => router.push({ pathname: '/workout/[id]', params: { id: w.id } })}
+            >
+              <SystemCard>
+                <View style={styles.row}>
+                  <Text style={styles.tplTitle}>{w.title}</Text>
+                  <SystemTag
+                    label={`+${w.xp_awarded} XP`}
+                    tone={w.xp_awarded > 0 ? 'emerald' : 'neutral'}
+                  />
+                </View>
+                <Text style={styles.meta}>
+                  {formatDurationClock(w.active_seconds)} active • {formatDurationClock(w.duration_seconds)} total •{' '}
+                  {new Date(w.ended_at).toLocaleDateString()} •{' '}
+                  {capitalizeLabel(w.validation_status)}
+                </Text>
+                <Text style={styles.viewLink}>View details ›</Text>
+              </SystemCard>
+            </Pressable>
           ))}
         </View>
       ) : null}
@@ -283,11 +419,13 @@ const styles = StyleSheet.create({
   tplTitle: { ...typography.h3, color: colors.textPrimary, flex: 1 },
   body: { ...typography.body, color: colors.textSecondary },
   meta: { ...typography.caption, color: colors.textSecondary },
+  viewLink: { ...typography.caption, color: colors.cyan, fontWeight: '700' },
   clock: { ...typography.h3, color: colors.amber },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
   metaRow: { flexDirection: 'row', gap: spacing.sm },
   ctaRow: { flexDirection: 'row', gap: spacing.sm },
   ctaCol: { flex: 1 },
+  ownerRow: { flexDirection: 'row', gap: spacing.sm },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   filterChip: {
     paddingHorizontal: spacing.md,

@@ -13,3 +13,5 @@ export * from './ranking/strengthRanking';
 export * from './sharing/storyCard';
 export * from './workout/sessionEngine';
 export * from './workout/persistence';
+export * from './workout/pendingSync';
+export * from './workout/workoutDetail';

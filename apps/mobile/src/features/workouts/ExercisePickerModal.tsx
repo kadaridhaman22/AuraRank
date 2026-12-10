@@ -25,7 +25,7 @@ interface ExercisePickerModalProps {
   onSelect: (exercise: Exercise) => void;
 }
 
-const CATEGORIES: Array<'all' | ExerciseCategory> = [
+const CATEGORIES: ('all' | ExerciseCategory)[] = [
   'all',
   'strength',
   'bodyweight',
@@ -40,7 +40,7 @@ export function ExercisePickerModal({
 }: ExercisePickerModalProps) {
   const { profile } = useAuth();
   const [exercises, setExercises] = useState<Exercise[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'all' | ExerciseCategory>('all');
   const [showCustomForm, setShowCustomForm] = useState(false);
@@ -52,14 +52,23 @@ export function ExercisePickerModal({
 
   useEffect(() => {
     if (!visible) return;
-    setLoading(true);
-    setError(null);
+    let cancelled = false;
     fetchExercises()
-      .then(setExercises)
+      .then((items) => {
+        if (cancelled) return;
+        setExercises(items);
+        setError(null);
+      })
       .catch((err) => {
+        if (cancelled) return;
         setError(err instanceof Error ? err.message : 'Unable to load exercises.');
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [visible]);
 
   const filtered = useMemo(() => {

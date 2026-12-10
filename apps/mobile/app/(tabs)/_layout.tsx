@@ -13,12 +13,24 @@ export default function TabLayout() {
       screenOptions={{
         tabBarActiveTintColor: colors.crimsonBright,
         tabBarInactiveTintColor: colors.textMuted,
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '700',
+          letterSpacing: 0.4,
+        },
         tabBarStyle: {
           backgroundColor: colors.bgSecondary,
-          borderTopColor: colors.borderSubtle,
+          borderTopColor: colors.borderStrong,
+          borderTopWidth: 1,
         },
         headerStyle: {
           backgroundColor: colors.bgSecondary,
+          borderBottomColor: colors.borderSubtle,
+          borderBottomWidth: 1,
+        },
+        headerTitleStyle: {
+          fontWeight: '800',
+          letterSpacing: 0.8,
         },
         headerTintColor: colors.textPrimary,
         headerShadowVisible: false,
@@ -30,7 +42,7 @@ export default function TabLayout() {
           title: 'Home',
           tabBarIcon: ({ focused, size }) => (
             <Ionicons
-              name="shield-half-outline"
+              name={focused ? 'shield-half' : 'shield-half-outline'}
               size={size}
               color={focused ? colors.crimsonBright : colors.textMuted}
             />
@@ -43,7 +55,7 @@ export default function TabLayout() {
           title: 'Workout',
           tabBarIcon: ({ focused, size }) => (
             <Ionicons
-              name="barbell-outline"
+              name={focused ? 'barbell' : 'barbell-outline'}
               size={size}
               color={focused ? colors.crimsonBright : colors.textMuted}
             />
@@ -56,7 +68,7 @@ export default function TabLayout() {
           title: 'Characters',
           tabBarIcon: ({ focused, size }) => (
             <Ionicons
-              name="people-outline"
+              name={focused ? 'people' : 'people-outline'}
               size={size}
               color={focused ? colors.crimsonBright : colors.textMuted}
             />
@@ -69,7 +81,7 @@ export default function TabLayout() {
           title: 'Quests',
           tabBarIcon: ({ focused, size }) => (
             <Ionicons
-              name="flame-outline"
+              name={focused ? 'flame' : 'flame-outline'}
               size={size}
               color={focused ? colors.crimsonBright : colors.textMuted}
             />
@@ -82,7 +94,7 @@ export default function TabLayout() {
           title: 'Profile',
           tabBarIcon: ({ focused, size }) => (
             <Ionicons
-              name="person-circle-outline"
+              name={focused ? 'person-circle' : 'person-circle-outline'}
               size={size}
               color={focused ? colors.crimsonBright : colors.textMuted}
             />

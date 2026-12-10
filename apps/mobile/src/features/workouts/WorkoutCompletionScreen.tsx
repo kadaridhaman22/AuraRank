@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { IDEMPOTENT_REPLAY_NOTICE } from '@aurarank/core';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { SystemButton } from '@/src/components/SystemButton';
 import { SystemCard } from '@/src/components/SystemCard';
@@ -49,6 +50,12 @@ export function WorkoutCompletionScreen() {
         <Text style={styles.title}>{lastCompletion.title}</Text>
         <Text style={styles.subtitle}>Workout recorded and verified by server.</Text>
       </View>
+
+      {response.status === 'idempotent_replay' ? (
+        <SystemCard accent="amber">
+          <Text style={styles.subtitle}>{IDEMPOTENT_REPLAY_NOTICE}</Text>
+        </SystemCard>
+      ) : null}
 
       {lastCompletion.syncWarning ? (
         <SystemCard accent="amber">

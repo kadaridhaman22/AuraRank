@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
-import type { User } from '@supabase/supabase-js';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { classifyBodyweight } from '@aurarank/core';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
@@ -17,23 +16,30 @@ import {
   type LinkedAccountSummary,
   type OAuthProvider,
 } from '@/src/features/auth/authService';
+import { updateProfileSettings } from '@/src/services/supabase/api';
 import { useAuth } from '@/src/hooks/useAuthSession';
 import { colors, spacing, typography } from '@/src/theme/tokens';
 import { capitalizeLabel, formatNumber } from '@/src/utilities/format';
 
 export function ProfileScreen() {
+  const { session } = useAuth();
+  return <ProfileScreenForSession key={session?.user.id ?? 'signed-out'} />;
+}
+
+function ProfileScreenForSession() {
   const router = useRouter();
-  const { session, profile, refreshSession, signOut } = useAuth();
+  const { session, profile, refreshProfile, refreshSession, signOut } = useAuth();
+  const sessionUser = session?.user ?? null;
   const [summary, setSummary] = useState<LinkedAccountSummary>({
     isAnonymous:
-      Boolean(session?.user.is_anonymous) &&
-      (session?.user.identities?.length ?? 0) === 0 &&
-      !session?.user.email?.trim() &&
-      !session?.user.phone?.trim(),
-    email: session?.user.email ?? null,
-    phone: session?.user.phone ?? null,
-    providers: Array.from(new Set((session?.user.identities ?? []).map((id) => id.provider))),
-    identities: session?.user.identities ?? [],
+      Boolean(sessionUser?.is_anonymous) &&
+      (sessionUser?.identities?.length ?? 0) === 0 &&
+      !sessionUser?.email?.trim() &&
+      !sessionUser?.phone?.trim(),
+    email: sessionUser?.email ?? null,
+    phone: sessionUser?.phone ?? null,
+    providers: Array.from(new Set((sessionUser?.identities ?? []).map((id) => id.provider))),
+    identities: sessionUser?.identities ?? [],
   });
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
@@ -48,46 +54,21 @@ export function ProfileScreen() {
   const [showEmailForm, setShowEmailForm] = useState(false);
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
+  const [editingTraining, setEditingTraining] = useState(false);
+  const [trainingSaving, setTrainingSaving] = useState(false);
+  const [trainingError, setTrainingError] = useState<string | null>(null);
+  const [trainingDraft, setTrainingDraft] = useState({ weeklyTarget: '', experienceLevel: '', primaryGoal: '', trainingEnvironment: '', bodyweightKg: '', heightCm: '' });
 
-  const sessionUserId = session?.user.id ?? null;
+  const sessionUserId = sessionUser?.id ?? null;
   const sessionUserIdRef = useRef<string | null>(sessionUserId);
   const summaryReqSeqRef = useRef(0);
-
-  const buildSnapshotSummary = useCallback((user?: User | null): LinkedAccountSummary => ({
-    isAnonymous:
-      Boolean(user?.is_anonymous) &&
-      (user?.identities?.length ?? 0) === 0 &&
-      !user?.email?.trim() &&
-      !user?.phone?.trim(),
-    email: user?.email ?? null,
-    phone: user?.phone ?? null,
-    providers: Array.from(new Set((user?.identities ?? []).map((id) => id.provider))),
-    identities: user?.identities ?? [],
-  }), []);
-
-  useEffect(() => {
-    sessionUserIdRef.current = sessionUserId;
-    summaryReqSeqRef.current += 1;
-    setSummary(buildSnapshotSummary(session?.user));
-    setLinkError(null);
-    setLinkNotice(null);
-    setBusyAction(null);
-    setShowPhoneForm(false);
-    setPhoneInput('+91');
-    setShowPhoneOtpInput(false);
-    setPhoneOtpSentTo(null);
-    setPhoneOtpCode('');
-    setShowEmailForm(false);
-    setEmailInput('');
-    setPasswordInput('');
-  }, [buildSnapshotSummary, session?.user, sessionUserId]);
 
   const reloadAccountSummary = useCallback(async () => {
     const targetUserId = sessionUserIdRef.current;
     if (!targetUserId) return;
     const reqSeq = ++summaryReqSeqRef.current;
     try {
-      const next = await fetchLinkedAccountSummary(session?.user);
+      const next = await fetchLinkedAccountSummary(sessionUser);
       if (reqSeq !== summaryReqSeqRef.current || targetUserId !== sessionUserIdRef.current) {
         return;
       }
@@ -95,10 +76,16 @@ export function ProfileScreen() {
     } catch {
       // Fall back to current session snapshot if offline
     }
-  }, [session?.user]);
+  }, [sessionUser]);
 
   useEffect(() => {
-    void reloadAccountSummary();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) return reloadAccountSummary();
+    });
+    return () => {
+      active = false;
+    };
   }, [reloadAccountSummary]);
 
   if (!profile) return null;
@@ -202,6 +189,56 @@ export function ProfileScreen() {
         },
       ],
     );
+  };
+
+  const startTrainingEdit = () => {
+    setTrainingDraft({
+      weeklyTarget: String(profile.weekly_target),
+      experienceLevel: profile.experience_level,
+      primaryGoal: profile.primary_goal,
+      trainingEnvironment: profile.training_environment,
+      bodyweightKg: profile.bodyweight_kg == null ? '' : String(profile.bodyweight_kg),
+      heightCm: profile.height_cm == null ? '' : String(profile.height_cm),
+    });
+    setTrainingError(null);
+    setEditingTraining(true);
+  };
+
+  const saveTrainingSettings = async () => {
+    const weeklyTarget = Number(trainingDraft.weeklyTarget);
+    const bodyweightKg = trainingDraft.bodyweightKg.trim() ? Number(trainingDraft.bodyweightKg) : null;
+    const heightCm = trainingDraft.heightCm.trim() ? Number(trainingDraft.heightCm) : null;
+    if (!Number.isInteger(weeklyTarget) || weeklyTarget < 1 || weeklyTarget > 7) {
+      setTrainingError('Weekly target must be a whole number from 1 to 7.');
+      return;
+    }
+    if (bodyweightKg !== null && (!Number.isFinite(bodyweightKg) || bodyweightKg < 25 || bodyweightKg > 350)) {
+      setTrainingError('Bodyweight must be between 25 and 350 kg, or blank.');
+      return;
+    }
+    if (heightCm !== null && (!Number.isFinite(heightCm) || heightCm < 100 || heightCm > 250)) {
+      setTrainingError('Height must be between 100 and 250 cm, or blank.');
+      return;
+    }
+
+    setTrainingError(null);
+    setTrainingSaving(true);
+    try {
+      await updateProfileSettings({
+        p_weekly_target: weeklyTarget,
+        p_experience_level: trainingDraft.experienceLevel as typeof profile.experience_level,
+        p_primary_goal: trainingDraft.primaryGoal as typeof profile.primary_goal,
+        p_training_environment: trainingDraft.trainingEnvironment as typeof profile.training_environment,
+        p_bodyweight_kg: bodyweightKg,
+        p_height_cm: heightCm,
+      });
+      await refreshProfile();
+      setEditingTraining(false);
+    } catch (err) {
+      setTrainingError(err instanceof Error ? err.message : 'Unable to save training settings.');
+    } finally {
+      setTrainingSaving(false);
+    }
   };
 
   const contactLabel =
@@ -398,7 +435,28 @@ export function ProfileScreen() {
       </SystemCard>
 
       <SystemCard>
-        <Text style={styles.cardHeading}>Training Profile</Text>
+        <View style={styles.row}>
+          <Text style={styles.cardHeading}>Training Profile</Text>
+          <SystemButton
+            label={editingTraining ? 'Cancel' : 'Edit'}
+            variant="secondary"
+            disabled={trainingSaving}
+            onPress={() => editingTraining ? setEditingTraining(false) : startTrainingEdit()}
+            style={styles.compactBtn}
+          />
+        </View>
+        {editingTraining ? (
+          <View style={styles.trainingEditor}>
+            <TrainingChoice label="Experience" value={trainingDraft.experienceLevel} options={['beginner', 'intermediate', 'advanced']} onChange={(value) => setTrainingDraft((draft) => ({ ...draft, experienceLevel: value }))} />
+            <TrainingChoice label="Primary Goal" value={trainingDraft.primaryGoal} options={['strength', 'hypertrophy', 'fat_loss', 'endurance', 'general_fitness']} onChange={(value) => setTrainingDraft((draft) => ({ ...draft, primaryGoal: value }))} />
+            <TrainingChoice label="Environment" value={trainingDraft.trainingEnvironment} options={['gym', 'home', 'both']} onChange={(value) => setTrainingDraft((draft) => ({ ...draft, trainingEnvironment: value }))} />
+            <SystemInput label="Weekly Target (1–7 workouts)" value={trainingDraft.weeklyTarget} onChangeText={(value) => setTrainingDraft((draft) => ({ ...draft, weeklyTarget: value }))} keyboardType="number-pad" />
+            <SystemInput label="Bodyweight in kg (optional)" value={trainingDraft.bodyweightKg} onChangeText={(value) => setTrainingDraft((draft) => ({ ...draft, bodyweightKg: value }))} keyboardType="decimal-pad" placeholder="Leave blank to keep current value" />
+            <SystemInput label="Height in cm (optional)" value={trainingDraft.heightCm} onChangeText={(value) => setTrainingDraft((draft) => ({ ...draft, heightCm: value }))} keyboardType="decimal-pad" placeholder="Leave blank to keep current value" />
+            {trainingError ? <Text style={styles.error}>{trainingError}</Text> : null}
+            <SystemButton label="Save Training Settings" loading={trainingSaving} disabled={trainingSaving} onPress={() => void saveTrainingSettings()} />
+          </View>
+        ) : null}
         <View style={styles.kvRow}>
           <Text style={styles.k}>Bodyweight</Text>
           <Text style={styles.v}>
@@ -406,6 +464,10 @@ export function ProfileScreen() {
               ? `${profile.bodyweight_kg} kg (${classifyBodyweight(profile.bodyweight_kg).rangeLabel})`
               : 'Not calibrated'}
           </Text>
+        </View>
+        <View style={styles.kvRow}>
+          <Text style={styles.k}>Height</Text>
+          <Text style={styles.v}>{profile.height_cm == null ? 'Not set' : `${profile.height_cm} cm`}</Text>
         </View>
         <View style={styles.kvRow}>
           <Text style={styles.k}>Experience</Text>
@@ -432,7 +494,7 @@ export function ProfileScreen() {
           <Text style={styles.v}>{formatNumber(profile.training_shards)}</Text>
         </View>
         <View style={styles.kvRow}>
-          <Text style={styles.k}>Timezone</Text>
+          <Text style={styles.k}>Timezone (read-only)</Text>
           <Text style={styles.v}>{profile.timezone}</Text>
         </View>
         <SystemButton
@@ -444,6 +506,42 @@ export function ProfileScreen() {
 
       <SystemButton label="Sign Out" variant="secondary" onPress={handleSignOut} />
     </ScreenContainer>
+  );
+}
+
+function TrainingChoice({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <View style={styles.choiceGroup}>
+      <Text style={styles.k}>{label}</Text>
+      <View style={styles.choiceWrap}>
+        {options.map((option) => {
+          const selected = value === option;
+          return (
+            <Pressable
+              key={option}
+              accessibilityRole="radio"
+              accessibilityState={{ selected }}
+              onPress={() => onChange(option)}
+              style={[styles.choice, selected && styles.choiceSelected]}
+            >
+              <Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>
+                {capitalizeLabel(option)}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
   );
 }
 
@@ -474,6 +572,20 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.borderSubtle,
   },
+  trainingEditor: { gap: spacing.md, paddingVertical: spacing.sm },
+  choiceGroup: { gap: spacing.xs },
+  choiceWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  choice: {
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: 999,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    backgroundColor: colors.surfaceElevated,
+  },
+  choiceSelected: { borderColor: colors.crimsonBright, backgroundColor: colors.crimson },
+  choiceText: { ...typography.caption, color: colors.textSecondary, fontWeight: '700' },
+  choiceTextSelected: { color: colors.textOnAccent },
   kvRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

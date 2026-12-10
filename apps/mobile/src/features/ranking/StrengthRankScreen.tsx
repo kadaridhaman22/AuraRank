@@ -60,6 +60,11 @@ function parsePositiveNumber(raw: string): number | null {
 }
 
 export function StrengthRankScreen() {
+  const { profile } = useAuth();
+  return <StrengthRankForProfile key={profile?.id ?? 'signed-out'} />;
+}
+
+function StrengthRankForProfile() {
   const router = useRouter();
   const { profile, refreshProfile } = useAuth();
 
@@ -92,17 +97,13 @@ export function StrengthRankScreen() {
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const profileId = profile?.id ?? null;
-  const profileIdRef = useRef<string | null>(profileId);
+  const profileIdRef = useRef<string | null>(profile?.id ?? null);
   const loadSeqRef = useRef(0);
 
   const loadInitialState = useCallback(async () => {
     if (!profile) return;
     const targetId = profile.id;
     const reqSeq = ++loadSeqRef.current;
-    setSaveNotice(null);
-    setSaveError(null);
-
     const [saved, characters, owned] = await Promise.all([
       loadSavedStrengthAssessment(profile),
       fetchCharactersCatalog().catch(() => []),
@@ -110,6 +111,9 @@ export function StrengthRankScreen() {
     ]);
 
     if (reqSeq !== loadSeqRef.current || targetId !== profileIdRef.current) return;
+
+    setSaveNotice(null);
+    setSaveError(null);
 
     const activeUserChar = owned.find((c) => c.id === profile.active_character_id);
     const activeCatalogChar = activeUserChar
@@ -149,10 +153,14 @@ export function StrengthRankScreen() {
   }, [profile]);
 
   useEffect(() => {
-    profileIdRef.current = profileId;
-    loadSeqRef.current += 1;
-    void loadInitialState();
-  }, [loadInitialState, profileId]);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) return loadInitialState();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadInitialState]);
 
   const parsedBw = parsePositiveNumber(bodyweightText);
   const parsedAge = parsePositiveNumber(ageText);

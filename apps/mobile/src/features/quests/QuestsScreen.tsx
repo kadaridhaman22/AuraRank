@@ -16,6 +16,11 @@ import { useAuth } from '@/src/hooks/useAuthSession';
 import { colors, spacing, typography } from '@/src/theme/tokens';
 
 export function QuestsScreen() {
+  const { profile } = useAuth();
+  return <QuestsForProfile key={profile?.id ?? 'signed-out'} />;
+}
+
+function QuestsForProfile() {
   const { profile, activeQuests, refreshProfile, refreshQuests } = useAuth();
   const [achievements, setAchievements] = useState<Achievement[]>([]);
   const [unlocked, setUnlocked] = useState<UserAchievement[]>([]);
@@ -25,15 +30,7 @@ export function QuestsScreen() {
   const profileIdRef = useRef<string | null>(profileId);
 
   useEffect(() => {
-    profileIdRef.current = profileId;
-    setUnlocked([]);
-    setError(null);
-    setBusyId(null);
-
-    if (!profileId) {
-      setAchievements([]);
-      return;
-    }
+    if (!profileId) return;
 
     let active = true;
     const targetId = profileId;

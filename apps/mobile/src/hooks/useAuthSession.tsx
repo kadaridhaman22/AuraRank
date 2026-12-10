@@ -66,7 +66,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<UserFitnessProfile | null>(null);
   const [activeQuests, setActiveQuests] = useState<ActiveQuestItem[]>([]);
-  const [initializing, setInitializing] = useState(true);
+  const [initializing, setInitializing] = useState(Boolean(supabase));
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [pendingPasswordSetup, setPendingPasswordSetup] = useState(false);
@@ -136,7 +136,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     mountedRef.current = true;
     const coordinator = coordinatorRef.current;
     if (!supabase) {
-      setInitializing(false);
       return () => {
         mountedRef.current = false;
       };

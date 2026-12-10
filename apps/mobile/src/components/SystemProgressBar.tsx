@@ -29,9 +29,15 @@ export function SystemProgressBar({
         <View
           style={[
             styles.fill,
-            { width: `${Math.round(clamped * 100)}%`, backgroundColor: fillColor },
+            {
+              width: `${Math.round(clamped * 100)}%`,
+              backgroundColor: fillColor,
+              shadowColor: fillColor,
+            },
           ]}
-        />
+        >
+          <View style={styles.fillSheen} />
+        </View>
       </View>
     </View>
   );
@@ -50,23 +56,34 @@ const styles = StyleSheet.create({
     ...typography.caption,
     color: colors.textSecondary,
     textTransform: 'uppercase',
-    letterSpacing: 0.8,
+    letterSpacing: 0.9,
+    fontWeight: '700',
   },
   value: {
     ...typography.caption,
     color: colors.textPrimary,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   track: {
-    height: 8,
+    height: 10,
     borderRadius: radii.full,
-    backgroundColor: colors.bgPrimary,
+    backgroundColor: '#05070B',
     borderWidth: 1,
-    borderColor: colors.borderSubtle,
+    borderColor: colors.borderStrong,
     overflow: 'hidden',
   },
   fill: {
     height: '100%',
     borderRadius: radii.full,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.55,
+    shadowRadius: 6,
+    overflow: 'hidden',
+  },
+  fillSheen: {
+    height: 2,
+    width: '100%',
+    backgroundColor: 'rgba(255, 255, 255, 0.28)',
   },
 });

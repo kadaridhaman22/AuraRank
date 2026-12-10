@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -10,11 +10,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import type { ActiveSetEntry } from '@aurarank/core';
+import { ALREADY_SAVED_NOTICE, canEditSession, type ActiveSetEntry } from '@aurarank/core';
 import { SystemButton } from '@/src/components/SystemButton';
 import { SystemCard } from '@/src/components/SystemCard';
 import { SystemTag } from '@/src/components/SystemBadge';
 import { ExercisePickerModal } from '@/src/features/workouts/ExercisePickerModal';
+import { PendingSyncBanner } from '@/src/features/workouts/PendingSyncBanner';
 import { useWorkoutSession } from '@/src/hooks/useWorkoutSession';
 import { colors, radii, spacing, typography } from '@/src/theme/tokens';
 import { capitalizeLabel, formatDurationClock } from '@/src/utilities/format';
@@ -36,19 +37,27 @@ export function ActiveWorkoutScreen() {
     adjustRestTimer,
     skipRestTimer,
     finishWorkout,
+    unlockPendingSubmission,
     cancelWorkout,
+    submitting,
   } = useWorkoutSession();
 
   const [pickerVisible, setPickerVisible] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState(false);
+  const [unlockNotice, setUnlockNotice] = useState<string | null>(null);
 
+  // Reset per-session UI state during render when the session changes (no effect needed)
   const activeSessionKey = session?.idempotencyKey ?? null;
-  useEffect(() => {
+  const [trackedSessionKey, setTrackedSessionKey] = useState(activeSessionKey);
+  if (trackedSessionKey !== activeSessionKey) {
+    setTrackedSessionKey(activeSessionKey);
     setSubmitError(null);
+    setUnlockNotice(null);
     setFinishing(false);
     setPickerVisible(false);
-  }, [activeSessionKey]);
+  }
 
   if (!session) {
     return (
@@ -68,6 +77,9 @@ export function ActiveWorkoutScreen() {
       </SafeAreaView>
     );
   }
+
+  // Sets and exercises are frozen while a finished workout waits to sync
+  const locked = !canEditSession(session);
 
   const handleToggleComplete = (
     blockId: string,
@@ -96,10 +108,29 @@ export function ActiveWorkoutScreen() {
     }
   };
 
+  const handleUnlock = async () => {
+    setSubmitError(null);
+    setUnlockNotice(null);
+    setUnlocking(true);
+    try {
+      const result = await unlockPendingSubmission();
+      if (result.status === 'already_saved') {
+        setUnlockNotice(ALREADY_SAVED_NOTICE);
+      }
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Unable to unlock this workout.');
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
   const handleCancel = () => {
+    const hasUnsynced = Boolean(session.pendingSubmission);
     Alert.alert(
       'Cancel Workout?',
-      'All sets in this active session will be discarded and no XP will be awarded.',
+      hasUnsynced
+        ? 'This workout has not synced yet. Discarding it permanently deletes its sets and no XP will be awarded.'
+        : 'All sets in this active session will be discarded and no XP will be awarded.',
       [
         { text: 'Keep Training', style: 'cancel' },
         {
@@ -112,8 +143,6 @@ export function ActiveWorkoutScreen() {
       ],
     );
   };
-
-  const activeError = submitError ?? session.lastSubmitError;
 
   return (
     <SafeAreaView style={styles.root}>
@@ -169,14 +198,17 @@ export function ActiveWorkoutScreen() {
         </View>
       ) : null}
 
-      {activeError ? (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>{activeError}</Text>
-          <Text style={styles.errorSub}>
-            Session preserved with the same idempotency key. Tap Finish to retry safely.
-          </Text>
-        </View>
-      ) : null}
+      <View style={styles.bannerWrap}>
+        <PendingSyncBanner
+          session={session}
+          submitting={finishing || submitting}
+          unlocking={unlocking}
+          errorOverride={submitError}
+          notice={unlockNotice}
+          onRetry={() => void handleFinish()}
+          onUnlock={() => void handleUnlock()}
+        />
+      </View>
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -186,7 +218,7 @@ export function ActiveWorkoutScreen() {
           <SystemCard>
             <Text style={styles.title}>Empty Workout Log</Text>
             <Text style={styles.muted}>
-              Tap "+ Add Exercise" below to add gym lifts, bodyweight movements (0 kg), or timed
+              Tap &quot;+ Add Exercise&quot; below to add gym lifts, bodyweight movements (0 kg), or timed
               cardio sets.
             </Text>
           </SystemCard>
@@ -207,7 +239,7 @@ export function ActiveWorkoutScreen() {
                     {capitalizeLabel(block.exercise.category)} • Rest {block.restSeconds}s
                   </Text>
                 </View>
-                <Pressable onPress={() => removeExercise(block.id)}>
+                <Pressable disabled={locked} onPress={() => removeExercise(block.id)}>
                   <Text style={styles.removeLink}>Remove</Text>
                 </Pressable>
               </View>
@@ -234,6 +266,7 @@ export function ActiveWorkoutScreen() {
                   style={[styles.setRow, setItem.completed && styles.setRowDone]}
                 >
                   <Pressable
+                    disabled={locked}
                     onPress={() =>
                       updateSet(block.id, setItem.id, { isWarmup: !setItem.isWarmup })
                     }
@@ -246,6 +279,7 @@ export function ActiveWorkoutScreen() {
 
                   {isTimed ? (
                     <TextInput
+                      editable={!locked}
                       style={styles.numInput}
                       keyboardType="number-pad"
                       value={setItem.durationSeconds !== null ? String(setItem.durationSeconds) : ''}
@@ -260,6 +294,7 @@ export function ActiveWorkoutScreen() {
                     />
                   ) : (
                     <TextInput
+                      editable={!locked}
                       style={styles.numInput}
                       keyboardType="decimal-pad"
                       value={String(setItem.weightKg)}
@@ -276,6 +311,7 @@ export function ActiveWorkoutScreen() {
 
                   {isTimed ? (
                     <Pressable
+                      disabled={locked}
                       style={styles.timedPill}
                       onPress={() =>
                         updateSet(block.id, setItem.id, {
@@ -287,6 +323,7 @@ export function ActiveWorkoutScreen() {
                     </Pressable>
                   ) : (
                     <TextInput
+                      editable={!locked}
                       style={styles.numInput}
                       keyboardType="number-pad"
                       value={setItem.reps !== null ? String(setItem.reps) : ''}
@@ -303,12 +340,14 @@ export function ActiveWorkoutScreen() {
 
                   <View style={styles.setActions}>
                     <Pressable
+                      disabled={locked}
                       onPress={() => handleToggleComplete(block.id, setItem, block.restSeconds)}
                       style={[styles.checkBtn, setItem.completed && styles.checkBtnActive]}
                     >
                       <Text style={styles.checkText}>{setItem.completed ? '✓' : '○'}</Text>
                     </Pressable>
                     <Pressable
+                      disabled={locked}
                       onPress={() => removeSet(block.id, setItem.id)}
                       style={styles.delBtn}
                     >
@@ -322,6 +361,7 @@ export function ActiveWorkoutScreen() {
               <SystemButton
                 label="+ Add Set"
                 variant="secondary"
+                disabled={locked}
                 onPress={() => addSet(block.id)}
               />
             </SystemCard>
@@ -331,6 +371,7 @@ export function ActiveWorkoutScreen() {
         <SystemButton
           label="+ Add Exercise"
           variant="secondary"
+          disabled={locked}
           onPress={() => setPickerVisible(true)}
         />
         <SystemButton label="Cancel Workout" variant="ghost" onPress={handleCancel} />
@@ -388,16 +429,7 @@ const styles = StyleSheet.create({
   },
   skipBtn: { borderColor: colors.crimson },
   restBtnText: { ...typography.caption, color: colors.textPrimary, fontWeight: '700' },
-  errorBanner: {
-    backgroundColor: colors.crimsonMuted,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.crimson,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    gap: 2,
-  },
-  errorText: { ...typography.caption, color: colors.crimsonBright, fontWeight: '700' },
-  errorSub: { ...typography.caption, color: colors.textSecondary },
+  bannerWrap: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
   scrollContent: { padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl },
   title: { ...typography.h2, color: colors.textPrimary },
   muted: { ...typography.body, color: colors.textSecondary },

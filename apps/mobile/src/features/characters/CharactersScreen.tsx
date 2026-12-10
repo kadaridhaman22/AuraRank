@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
@@ -32,6 +32,11 @@ import { colors, radii, spacing, typography } from '@/src/theme/tokens';
 import { capitalizeLabel, formatNumber } from '@/src/utilities/format';
 
 export function CharactersScreen() {
+  const { profile } = useAuth();
+  return <CharactersScreenForProfile key={profile?.id ?? 'signed-out'} />;
+}
+
+function CharactersScreenForProfile() {
   const router = useRouter();
   const { profile, refreshProfile } = useAuth();
   const [serverCatalog, setServerCatalog] = useState<Character[]>([]);
@@ -46,16 +51,6 @@ export function CharactersScreen() {
   const profileId = profile?.id ?? null;
   const profileIdRef = useRef<string | null>(profileId);
   const rosterReqSeqRef = useRef(0);
-
-  useEffect(() => {
-    profileIdRef.current = profileId;
-    rosterReqSeqRef.current += 1;
-    setOwned([]);
-    setError(null);
-    setActionError(null);
-    setBusyAction(null);
-    setPreviewStages({});
-  }, [profileId]);
 
   const reloadRoster = useCallback(async () => {
     if (!profileId) {

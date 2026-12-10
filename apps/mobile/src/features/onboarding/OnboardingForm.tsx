@@ -35,7 +35,7 @@ function ChipGroup<T extends string>({
   onChange,
 }: {
   label: string;
-  options: Array<{ value: T; label: string }>;
+  options: { value: T; label: string }[];
   value: T;
   onChange: (next: T) => void;
 }) {

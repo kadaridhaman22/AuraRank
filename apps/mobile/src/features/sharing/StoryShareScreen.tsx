@@ -28,13 +28,18 @@ import {
 } from '@/src/services/supabase/api';
 import { colors, radii, spacing, typography } from '@/src/theme/tokens';
 
-const THEMES: Array<{ key: StoryCardTheme; label: string }> = [
+const THEMES: { key: StoryCardTheme; label: string }[] = [
   { key: 'cobalt', label: 'Cobalt System' },
   { key: 'crimson', label: 'Crimson Gate' },
   { key: 'gold', label: 'Golden Sovereign' },
 ];
 
 export function StoryShareScreen() {
+  const { profile } = useAuth();
+  return <StoryShareForProfile key={profile?.id ?? 'signed-out'} />;
+}
+
+function StoryShareForProfile() {
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
   const { profile } = useAuth();
@@ -56,8 +61,7 @@ export function StoryShareScreen() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const profileId = profile?.id ?? null;
-  const profileIdRef = useRef<string | null>(profileId);
+  const profileIdRef = useRef<string | null>(profile?.id ?? null);
 
   const loadShareContext = useCallback(async () => {
     if (!profile) return;
@@ -109,13 +113,14 @@ export function StoryShareScreen() {
   }, [profile]);
 
   useEffect(() => {
-    profileIdRef.current = profileId;
-    setAssessment(null);
-    setRecentWorkoutSummary(null);
-    setStatusMessage(null);
-    setErrorMessage(null);
-    void loadShareContext();
-  }, [loadShareContext, profileId]);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) return loadShareContext();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadShareContext]);
 
   const effectiveWorkout = useMemo<StoryWorkoutSummaryInput | null>(() => {
     if (lastCompletion) {

@@ -151,6 +151,7 @@ function AuthGate() {
       <Stack.Screen name="share" />
       <Stack.Screen name="workout/active" />
       <Stack.Screen name="workout/custom" />
+      <Stack.Screen name="workout/[id]" />
       <Stack.Screen name="workout/summary" />
       <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
     </Stack>

@@ -9,9 +9,15 @@ export function RankBadge({ tier, label }: { tier: RankTier; label?: string }) {
     <View
       style={[
         styles.badge,
-        { backgroundColor: palette.bg, borderColor: palette.border },
+        styles.rankGlow,
+        {
+          backgroundColor: palette.bg,
+          borderColor: palette.border,
+          shadowColor: palette.border,
+        },
       ]}
     >
+      <Text style={[styles.sigil, { color: palette.text }]}>◆</Text>
       <Text style={[styles.text, { color: palette.text }]}>{label ?? `${tier}-RANK`}</Text>
     </View>
   );
@@ -34,6 +40,9 @@ export function SystemTag({
 
   return (
     <View style={[styles.badge, { backgroundColor: toneMap.bg, borderColor: toneMap.border }]}>
+      {tone !== 'neutral' ? (
+        <View style={[styles.dot, { backgroundColor: toneMap.text }]} />
+      ) : null}
       <Text style={[styles.text, { color: toneMap.text }]}>{label}</Text>
     </View>
   );
@@ -41,11 +50,29 @@ export function SystemTag({
 
 const styles = StyleSheet.create({
   badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: spacing.sm + 2,
-    paddingVertical: spacing.xs,
+    paddingVertical: spacing.xs + 1,
     borderRadius: radii.sm,
     borderWidth: 1,
     alignSelf: 'flex-start',
+  },
+  rankGlow: {
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  sigil: {
+    fontSize: 9,
+    lineHeight: 12,
+  },
+  dot: {
+    width: 5,
+    height: 5,
+    borderRadius: radii.full,
   },
   text: {
     fontSize: 11,

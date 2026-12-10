@@ -8,18 +8,23 @@ export const colors = {
   surfaceElevated: '#1A1F30',
   surfaceInput: '#0F121C',
 
-  // Borders
+  // Borders & highlights
   borderSubtle: '#23283B',
   borderStrong: '#343C57',
+  highlightTop: 'rgba(255, 255, 255, 0.07)',
+  surfaceGlass: 'rgba(19, 22, 34, 0.94)',
 
   // Accents
   crimson: '#E11D48',
   crimsonBright: '#FB3765',
   crimsonMuted: 'rgba(225, 29, 72, 0.16)',
+  crimsonGlow: 'rgba(251, 55, 101, 0.28)',
   amber: '#F59E0B',
   amberMuted: 'rgba(245, 158, 11, 0.16)',
+  amberGlow: 'rgba(245, 158, 11, 0.24)',
   cyan: '#38BDF8',
   cyanMuted: 'rgba(56, 189, 248, 0.14)',
+  cyanGlow: 'rgba(56, 189, 248, 0.26)',
   emerald: '#10B981',
   emeraldMuted: 'rgba(16, 185, 129, 0.16)',
 

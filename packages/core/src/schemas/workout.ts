@@ -166,6 +166,13 @@ export type CreateCustomWorkoutTemplateRequest = z.input<
   typeof CreateCustomWorkoutTemplateRequestSchema
 >;
 
+export const UpdateCustomWorkoutTemplateRequestSchema = CreateCustomWorkoutTemplateRequestSchema.extend({
+  p_template_id: UuidSchema,
+});
+export type UpdateCustomWorkoutTemplateRequest = z.input<
+  typeof UpdateCustomWorkoutTemplateRequestSchema
+>;
+
 export const UnlockedAchievementSummarySchema = z.object({
   achievement_id: UuidSchema,
   slug: z.string(),

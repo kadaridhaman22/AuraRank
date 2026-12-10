@@ -4,6 +4,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  View,
   type PressableProps,
   type ViewStyle,
 } from 'react-native';
@@ -42,6 +43,15 @@ export function SystemButton({
       ]}
       {...rest}
     >
+      {variant !== 'ghost' ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.sheen,
+            variant === 'primary' ? styles.sheenPrimary : styles.sheenSecondary,
+          ]}
+        />
+      ) : null}
       {loading ? (
         <ActivityIndicator
           size="small"
@@ -65,6 +75,7 @@ export function SystemButton({
 
 const styles = StyleSheet.create({
   base: {
+    position: 'relative',
     minHeight: 48,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
@@ -72,10 +83,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
+    overflow: 'hidden',
   },
   primary: {
     backgroundColor: colors.crimson,
     borderColor: colors.crimsonBright,
+    shadowColor: colors.crimsonBright,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 4,
   },
   secondary: {
     backgroundColor: colors.surfaceElevated,
@@ -85,17 +102,30 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     borderColor: 'transparent',
   },
+  sheen: {
+    position: 'absolute',
+    top: 0,
+    left: spacing.md,
+    right: spacing.md,
+    height: 1,
+  },
+  sheenPrimary: {
+    backgroundColor: 'rgba(255, 255, 255, 0.24)',
+  },
+  sheenSecondary: {
+    backgroundColor: colors.highlightTop,
+  },
   pressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.99 }],
+    opacity: 0.88,
+    transform: [{ scale: 0.985 }],
   },
   disabled: {
-    opacity: 0.5,
+    opacity: 0.48,
   },
   label: {
     fontSize: 15,
     fontWeight: '700',
-    letterSpacing: 0.4,
+    letterSpacing: 0.5,
   },
   labelPrimary: {
     color: colors.textOnAccent,

@@ -59,3 +59,13 @@ Atomic workout save + anti-cheat + XP + PRs + streaks + quests + achievements.
 Atomic custom routine creation (inserts `workout_templates` + `workout_template_exercises` in one transaction).
 - **Params:** `{ p_title: string, p_description?: string, p_environment: 'gym' | 'home' | 'any', p_difficulty: 'beginner' | 'intermediate' | 'advanced', p_exercises: Array<{ exercise_id, target_sets, target_reps_min?, target_reps_max?, target_duration_seconds?, rest_seconds }> }`
 - **Returns:** Created `WorkoutTemplate` row JSON object.
+
+## 10. `update_custom_workout_template`
+Atomic custom routine update (verifies ownership and `is_official = FALSE`, updates `workout_templates`, and replaces `workout_template_exercises` in one transaction).
+- **Params:** `{ p_template_id: string, p_title: string, p_description?: string, p_environment: 'gym' | 'home' | 'any', p_difficulty: 'beginner' | 'intermediate' | 'advanced', p_exercises: Array<{ exercise_id, target_sets, target_reps_min?, target_reps_max?, target_duration_seconds?, rest_seconds }> }`
+- **Returns:** Updated `WorkoutTemplate` row JSON object.
+
+## 11. `save_strength_assessment`
+Persists calibrated strength ranking, bodyweight, age, split schedule, and lift PRs onto the caller's profile.
+- **Params:** `{ p_experience_level, p_bodyweight_kg, p_age, p_gym_split_preset, p_split_schedule (7-day JSON array), p_lift_prs (JSON object), p_strength_rank_tier ('E'..'S'), p_strength_assessment (JSON object) }`
+- **Returns:** `{ status: 'saved', strength_rank_tier }`

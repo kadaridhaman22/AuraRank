@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
@@ -22,19 +22,17 @@ import { colors, spacing, typography } from '@/src/theme/tokens';
 import { formatDurationClock, formatNumber } from '@/src/utilities/format';
 
 export function HomeDashboardScreen() {
+  const { profile } = useAuth();
+  return <HomeDashboardForProfile key={profile?.id ?? 'signed-out'} />;
+}
+
+function HomeDashboardForProfile() {
   const router = useRouter();
   const { profile, activeQuests } = useAuth();
   const { session, elapsedSeconds } = useWorkoutSession();
   const [assessment, setAssessment] = useState<SavedStrengthAssessment | null>(null);
   const profileId = profile?.id ?? null;
-  const profileIdRef = useRef<string | null>(profileId);
   const assessmentSeqRef = useRef(0);
-
-  useEffect(() => {
-    profileIdRef.current = profileId;
-    assessmentSeqRef.current += 1;
-    setAssessment(null);
-  }, [profileId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -43,11 +41,11 @@ export function HomeDashboardScreen() {
       const seq = ++assessmentSeqRef.current;
       void loadSavedStrengthAssessment(profile)
         .then((loaded) => {
-          if (seq !== assessmentSeqRef.current || targetId !== profileIdRef.current) return;
+          if (seq !== assessmentSeqRef.current || targetId !== profileId) return;
           setAssessment(loaded);
         })
         .catch(() => {});
-    }, [profile]),
+    }, [profile, profileId]),
   );
 
   if (!profile) return null;

@@ -17,14 +17,17 @@ import {
   SyncActiveQuestsResponseSchema,
   TrainCharacterWithShardsRequestSchema,
   TrainCharacterWithShardsResponseSchema,
+  UpdateCustomWorkoutTemplateRequestSchema,
   UpdateProfileSettingsRequestSchema,
   UpdateProfileSettingsResponseSchema,
   UserAchievementSchema,
   UserCharacterSchema,
   UserFitnessProfileSchema,
   WorkoutSessionSchema,
+  WorkoutSetRecordSchema,
   WorkoutTemplateExerciseSchema,
   WorkoutTemplateSchema,
+  XpLedgerRowSchema,
   type Achievement,
   type ActiveQuestItem,
   type Character,
@@ -48,8 +51,10 @@ import {
   type UserCharacter,
   type UserFitnessProfile,
   type WorkoutSession,
+  type WorkoutSetRecord,
   type WorkoutTemplate,
   type WorkoutTemplateExercise,
+  type XpLedgerRow,
 } from '@aurarank/core';
 import { z } from 'zod';
 import { requireSupabase } from './client';
@@ -267,22 +272,23 @@ export async function fetchWorkoutTemplateExercises(
   });
 }
 
-export async function createCustomWorkoutTemplate(input: {
-  userId: string;
+export interface CustomTemplateDraftInput {
+  userId?: string;
   title: string;
   description?: string;
   environment: TemplateEnvironment;
   difficulty: TemplateDifficulty;
-  exercises: Array<{
+  exercises: {
     exerciseId: string;
     targetSets: number;
     targetRepsMin: number | null;
     targetDurationSeconds: number | null;
     restSeconds: number;
-  }>;
-}): Promise<WorkoutTemplate> {
-  const client = requireSupabase();
-  const payload = CreateCustomWorkoutTemplateRequestSchema.parse({
+  }[];
+}
+
+function buildCustomTemplatePayload(input: CustomTemplateDraftInput) {
+  return CreateCustomWorkoutTemplateRequestSchema.parse({
     p_title: input.title,
     p_description: input.description ?? '',
     p_environment: input.environment,
@@ -296,10 +302,206 @@ export async function createCustomWorkoutTemplate(input: {
       rest_seconds: ex.restSeconds,
     })),
   });
+}
+
+export async function createCustomWorkoutTemplate(
+  input: CustomTemplateDraftInput,
+): Promise<WorkoutTemplate> {
+  const client = requireSupabase();
+  const payload = buildCustomTemplatePayload(input);
 
   const { data, error } = await client.rpc('create_custom_workout_template', payload);
   if (error) throw error;
   return WorkoutTemplateSchema.parse(data);
+}
+
+export async function fetchCustomWorkoutTemplate(
+  templateId: string,
+): Promise<WorkoutTemplate | null> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('workout_templates')
+    .select('*')
+    .eq('id', templateId)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? WorkoutTemplateSchema.parse(data) : null;
+}
+
+function isMissingRpcError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: string }).code ?? '';
+  const msg = String((error as { message?: string }).message ?? '').toLowerCase();
+  return (
+    code === '42883' ||
+    code === 'PGRST202' ||
+    msg.includes('could not find the function') ||
+    msg.includes('does not exist')
+  );
+}
+
+/**
+ * Edits a user's own routine. Prefers the atomic `update_custom_workout_template` RPC
+ * (migration 0009) and falls back to owner-scoped RLS writes if the remote DB has not
+ * applied 0009 yet.
+ */
+export async function updateCustomWorkoutTemplate(
+  templateId: string,
+  input: CustomTemplateDraftInput,
+): Promise<WorkoutTemplate> {
+  const client = requireSupabase();
+  const basePayload = buildCustomTemplatePayload(input);
+  const rpcPayload = UpdateCustomWorkoutTemplateRequestSchema.parse({
+    p_template_id: templateId,
+    ...basePayload,
+  });
+
+  const { data: rpcData, error: rpcError } = await client.rpc(
+    'update_custom_workout_template',
+    rpcPayload,
+  );
+  if (!rpcError) {
+    return WorkoutTemplateSchema.parse(rpcData);
+  }
+  if (!isMissingRpcError(rpcError)) {
+    throw rpcError;
+  }
+
+  const payload = basePayload;
+
+  const exerciseRows = payload.p_exercises.map((ex, index) => ({
+    template_id: templateId,
+    exercise_id: ex.exercise_id,
+    sort_order: index + 1,
+    target_sets: ex.target_sets,
+    target_reps_min: ex.target_reps_min ?? null,
+    target_reps_max: ex.target_reps_max ?? ex.target_reps_min ?? null,
+    target_duration_seconds: ex.target_duration_seconds ?? null,
+    rest_seconds: ex.rest_seconds,
+  }));
+
+  const { data: existing, error: existingError } = await client
+    .from('workout_template_exercises')
+    .select('id')
+    .eq('template_id', templateId);
+  if (existingError) throw existingError;
+  const oldRowIds: string[] = (existing ?? []).map((row) => row.id as string);
+
+  const { data: inserted, error: insertError } = await client
+    .from('workout_template_exercises')
+    .insert(exerciseRows)
+    .select('id');
+  if (insertError) throw insertError;
+  const newRowIds: string[] = (inserted ?? []).map((row) => row.id as string);
+
+  const { data: header, error: headerError } = await client
+    .from('workout_templates')
+    .update({
+      title: payload.p_title,
+      description: payload.p_description,
+      environment: payload.p_environment,
+      difficulty: payload.p_difficulty,
+    })
+    .eq('id', templateId)
+    .eq('is_official', false)
+    .select('*')
+    .maybeSingle();
+  if (headerError || !header) {
+    if (newRowIds.length > 0) {
+      // Best-effort rollback so a failed header update does not leave duplicate rows behind.
+      await client.from('workout_template_exercises').delete().in('id', newRowIds);
+    }
+    throw headerError ?? new Error('This routine could not be updated.');
+  }
+
+  if (oldRowIds.length > 0) {
+    const { error: deleteError } = await client
+      .from('workout_template_exercises')
+      .delete()
+      .in('id', oldRowIds);
+    if (deleteError) {
+      throw new Error(
+        'Routine saved, but old exercises could not be removed. Open the routine and save again.',
+      );
+    }
+  }
+
+  return WorkoutTemplateSchema.parse(header);
+}
+
+export async function deleteCustomWorkoutTemplate(templateId: string): Promise<void> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('workout_templates')
+    .delete()
+    .eq('id', templateId)
+    .eq('is_official', false)
+    .select('id');
+  if (error) throw error;
+  if (!data || data.length === 0) {
+    throw new Error('This routine no longer exists.');
+  }
+}
+
+export interface WorkoutSetDetail {
+  set: WorkoutSetRecord;
+  exercise: Exercise;
+}
+
+export async function fetchWorkoutById(workoutId: string): Promise<WorkoutSession | null> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('workouts')
+    .select('*')
+    .eq('id', workoutId)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? WorkoutSessionSchema.parse(data) : null;
+}
+
+export async function fetchWorkoutSetDetails(workoutId: string): Promise<WorkoutSetDetail[]> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('workout_sets')
+    .select('*, exercises(*)')
+    .eq('workout_id', workoutId)
+    .order('set_order', { ascending: true });
+  if (error) throw error;
+
+  return (data ?? []).map((row) => {
+    const raw = row as Record<string, unknown>;
+    return {
+      set: WorkoutSetRecordSchema.parse(raw),
+      exercise: ExerciseSchema.parse(raw.exercises),
+    };
+  });
+}
+
+export async function fetchWorkoutXpLedger(workoutId: string): Promise<XpLedgerRow | null> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('xp_transactions')
+    .select('*')
+    .eq('source_type', 'workout')
+    .eq('source_id', workoutId)
+    .order('created_at', { ascending: true })
+    .limit(1);
+  if (error) throw error;
+  const row = (data ?? [])[0];
+  return row ? XpLedgerRowSchema.parse(row) : null;
+}
+
+export async function fetchWorkoutExistsForIdempotencyKey(
+  idempotencyKey: string,
+): Promise<boolean> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('workouts')
+    .select('id')
+    .eq('idempotency_key', idempotencyKey)
+    .limit(1);
+  if (error) throw error;
+  return (data ?? []).length > 0;
 }
 
 export async function completeWorkout(
