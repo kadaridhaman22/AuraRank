@@ -75,9 +75,10 @@ const styles = StyleSheet.create({
     borderRadius: radii.full,
   },
   text: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1,
+    fontFamily: 'SpaceMono',
+    fontSize: 10,
+    fontWeight: '400',
+    letterSpacing: 0.65,
     textTransform: 'uppercase',
   },
 });
