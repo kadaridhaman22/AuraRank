@@ -76,7 +76,7 @@ export function SystemButton({
 const styles = StyleSheet.create({
   base: {
     position: 'relative',
-    minHeight: 48,
+    minHeight: 50,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     borderRadius: radii.md,
@@ -124,8 +124,8 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 15,
-    fontWeight: '700',
-    letterSpacing: 0.5,
+    fontWeight: '800',
+    letterSpacing: 0.35,
   },
   labelPrimary: {
     color: colors.textOnAccent,
