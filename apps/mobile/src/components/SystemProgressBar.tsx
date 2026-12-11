@@ -62,7 +62,9 @@ const styles = StyleSheet.create({
   value: {
     ...typography.caption,
     color: colors.textPrimary,
-    fontWeight: '700',
+    fontFamily: 'SpaceMono',
+    fontSize: 11,
+    fontWeight: '400',
     fontVariant: ['tabular-nums'],
   },
   track: {
