@@ -13,17 +13,17 @@ const ACCENT_PALETTE = {
     shadow: 'transparent',
   },
   crimson: {
-    border: colors.crimson,
+    border: colors.borderSubtle,
     corner: colors.crimsonBright,
     shadow: colors.crimsonBright,
   },
   cyan: {
-    border: colors.cyan,
+    border: colors.borderSubtle,
     corner: colors.cyan,
     shadow: colors.cyan,
   },
   amber: {
-    border: colors.amber,
+    border: colors.borderSubtle,
     corner: colors.amber,
     shadow: colors.amber,
   },
@@ -45,7 +45,7 @@ export function SystemCard({
         accent !== 'none' && {
           shadowColor: palette.shadow,
           shadowOffset: { width: 0, height: 6 },
-          shadowOpacity: 0.18,
+          shadowOpacity: 0.12,
           shadowRadius: 14,
           elevation: 6,
         },
@@ -53,6 +53,7 @@ export function SystemCard({
       ]}
       {...rest}
     >
+      <View pointerEvents="none" style={[styles.accentLine, { backgroundColor: palette.corner, opacity: accent === 'none' ? 0 : 1 }]} />
       <View pointerEvents="none" style={styles.topSheen} />
       <View
         pointerEvents="none"
@@ -84,6 +85,15 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.md,
     overflow: 'hidden',
+  },
+  accentLine: {
+    position: 'absolute',
+    top: 0,
+    left: spacing.lg,
+    right: spacing.lg,
+    height: 2,
+    borderBottomLeftRadius: 2,
+    borderBottomRightRadius: 2,
   },
   topSheen: {
     position: 'absolute',

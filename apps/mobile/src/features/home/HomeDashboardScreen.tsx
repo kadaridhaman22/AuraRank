@@ -2,6 +2,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
+  CHARACTER_CATALOG,
   classifyBodyweight,
   evaluateStartingRank,
   getHeroRankInfo,
@@ -15,6 +16,7 @@ import { SystemButton } from '@/src/components/SystemButton';
 import { SystemCard } from '@/src/components/SystemCard';
 import { RankBadge, SystemTag } from '@/src/components/SystemBadge';
 import { SystemProgressBar } from '@/src/components/SystemProgressBar';
+import { CharacterArtwork } from '@/src/features/characters/CharacterArtwork';
 import { loadSavedStrengthAssessment } from '@/src/features/ranking/rankingStorage';
 import { useAuth } from '@/src/hooks/useAuthSession';
 import { useWorkoutSession } from '@/src/hooks/useWorkoutSession';
@@ -62,6 +64,9 @@ function HomeDashboardForProfile() {
   const strengthRankTier = assessment?.result.calibratedRankTier ?? startingBaseline.startingRankTier;
   const activeHeroSlugForRank = assessment?.result.closestHeroMatch.slug ?? 'kairo-vanguard';
   const heroRankBadge = getHeroRankInfo(activeHeroSlugForRank, strengthRankTier);
+  const matchedHero = CHARACTER_CATALOG.find((character) => character.slug === activeHeroSlugForRank) ?? CHARACTER_CATALOG[0]!;
+  const matchedHeroStageNumber = assessment?.result.closestHeroMatch.matchedStage ?? 1;
+  const matchedHeroStage = matchedHero.stages[matchedHeroStageNumber - 1] ?? matchedHero.stages[0];
   const strengthRankTitle =
     assessment?.result.calibratedRankTitle ?? heroRankBadge.title;
   const weightClassLabel =
@@ -78,13 +83,32 @@ function HomeDashboardForProfile() {
 
   return (
     <ScreenContainer>
-      <SystemCard accent="crimson">
+      <SystemCard accent="crimson" style={styles.heroCard}>
         <View style={styles.topRow}>
           <View>
             <Text style={styles.systemEyebrow}>HUNTER STATUS</Text>
             <Text style={styles.username}>{profile.username}</Text>
           </View>
           <RankBadge tier={profile.rank_tier} />
+        </View>
+
+        <View style={styles.heroFeatureRow}>
+          <View style={styles.heroPortrait}>
+            <CharacterArtwork
+              characterName={matchedHero.name}
+              stageNumber={matchedHeroStage.stageNumber}
+              stageTitle={matchedHeroStage.title}
+              assetKey={matchedHeroStage.assetKey}
+            />
+          </View>
+          <View style={styles.heroInfo}>
+            <SystemTag label="HERO MATCH" tone="crimson" />
+            <Text style={styles.heroName}>{matchedHero.name.split(',')[0]}</Text>
+            <Text style={styles.heroSubtitle}>
+              {matchedHero.archetype.toUpperCase()} · STAGE {matchedHeroStageNumber}
+            </Text>
+            <Text numberOfLines={3} style={styles.heroLore}>{matchedHero.lore}</Text>
+          </View>
         </View>
 
         <View style={styles.statsRow}>
@@ -103,7 +127,7 @@ function HomeDashboardForProfile() {
         </View>
 
         <SystemProgressBar
-          label="Rank Progression XP"
+          label="Account XP"
           valueText={`${formatNumber(profile.account_xp)} / ${formatNumber(neededXp)} XP`}
           progress={progress}
         />
@@ -192,6 +216,13 @@ function HomeDashboardForProfile() {
 }
 
 const styles = StyleSheet.create({
+  heroCard: { borderColor: colors.crimsonMuted },
+  heroFeatureRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
+  heroPortrait: { width: 126, flexShrink: 0 },
+  heroInfo: { flex: 1, alignItems: 'flex-start', gap: spacing.xs },
+  heroName: { ...typography.h2, color: colors.textPrimary, fontSize: 23 },
+  heroSubtitle: { ...typography.label, color: colors.crimsonBright, fontSize: 10 },
+  heroLore: { ...typography.caption, color: colors.textSecondary, lineHeight: 17 },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

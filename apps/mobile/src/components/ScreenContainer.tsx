@@ -18,6 +18,7 @@ export function ScreenContainer({ children, scroll = true }: ScreenContainerProp
           style={styles.flex}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
           {children}
         </ScrollView>
