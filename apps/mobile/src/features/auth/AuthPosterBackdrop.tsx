@@ -10,26 +10,26 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CHARACTER_CATALOG } from '@aurarank/core';
 import { CharacterArtwork } from '@/src/features/characters/CharacterArtwork';
 import { resolveCharacterStageAsset } from '@/src/features/characters/characterAssetRegistry';
-import { spacing } from '@/src/theme/tokens';
+import { colors, spacing } from '@/src/theme/tokens';
 
 export const animeBlue = {
-  bgDeep: '#040814',
-  bgMid: '#081229',
-  cardBg: 'rgba(9, 19, 43, 0.94)',
-  cardElevated: 'rgba(13, 27, 60, 0.96)',
-  inputBg: '#071127',
-  borderSubtle: '#1D3566',
-  borderGlow: '#38BDF8',
-  primary: '#2563EB',
-  primaryBorder: '#60A5FA',
-  cyan: '#38BDF8',
-  cyanMuted: 'rgba(56, 189, 248, 0.14)',
-  cobaltMuted: 'rgba(37, 99, 235, 0.22)',
-  emerald: '#34D399',
-  danger: '#FB7185',
-  textPrimary: '#F8FAFC',
-  textSecondary: '#BFDBFE',
-  textMuted: '#7DD3FC',
+  bgDeep: colors.bgPrimary,
+  bgMid: colors.bgSecondary,
+  cardBg: 'rgba(16, 19, 29, 0.96)',
+  cardElevated: colors.surfaceElevated,
+  inputBg: colors.surfaceInput,
+  borderSubtle: colors.borderSubtle,
+  borderGlow: colors.crimsonBright,
+  primary: colors.crimson,
+  primaryBorder: colors.crimsonBright,
+  cyan: colors.cyan,
+  cyanMuted: colors.cyanMuted,
+  cobaltMuted: colors.crimsonMuted,
+  emerald: colors.emerald,
+  danger: colors.crimsonBright,
+  textPrimary: colors.textPrimary,
+  textSecondary: colors.textSecondary,
+  textMuted: colors.textMuted,
 } as const;
 
 interface PosterTile {
@@ -95,7 +95,7 @@ const POSTER_ROWS = buildPosterRows();
 export function AuthPosterBackdrop({ children }: { children: React.ReactNode }) {
   return (
     <View style={styles.root}>
-      {/* Deep blue anime aura glows */}
+      {/* Shared crimson hunter-system aura glows */}
       <View pointerEvents="none" style={styles.glowTopRight} />
       <View pointerEvents="none" style={styles.glowBottomLeft} />
 
@@ -129,7 +129,7 @@ export function AuthPosterBackdrop({ children }: { children: React.ReactNode }) 
         ))}
       </View>
 
-      {/* Dark blue readability scrim */}
+      {/* Dark readability scrim */}
       <View pointerEvents="none" style={styles.scrimTop} />
       <View pointerEvents="none" style={styles.scrimMain} />
 
@@ -174,7 +174,7 @@ const styles = StyleSheet.create({
     width: 300,
     height: 300,
     borderRadius: 999,
-    backgroundColor: 'rgba(37, 99, 235, 0.28)',
+    backgroundColor: 'rgba(251, 55, 101, 0.18)',
   },
   glowBottomLeft: {
     position: 'absolute',
@@ -183,7 +183,7 @@ const styles = StyleSheet.create({
     width: 280,
     height: 280,
     borderRadius: 999,
-    backgroundColor: 'rgba(14, 165, 233, 0.2)',
+    backgroundColor: 'rgba(56, 189, 248, 0.10)',
   },
   posterWallContainer: {
     position: 'absolute',
@@ -210,8 +210,8 @@ const styles = StyleSheet.create({
     minWidth: 124,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#2563EB',
-    backgroundColor: '#091533',
+    borderColor: 'rgba(251, 55, 101, 0.24)',
+    backgroundColor: '#0D0F17',
     padding: 4,
     overflow: 'hidden',
   },
@@ -226,7 +226,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(4, 8, 20, 0.56)',
+    backgroundColor: 'rgba(7, 8, 13, 0.62)',
   },
   scrimMain: {
     position: 'absolute',
@@ -234,6 +234,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(5, 11, 28, 0.72)',
+    backgroundColor: 'rgba(7, 8, 13, 0.76)',
   },
 });
