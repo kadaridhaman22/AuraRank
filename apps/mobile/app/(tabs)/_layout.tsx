@@ -7,11 +7,13 @@ export default function TabLayout() {
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: colors.crimsonBright,
+        tabBarActiveTintColor: colors.crimson,
         tabBarInactiveTintColor: colors.textMuted,
         tabBarStyle: {
-          backgroundColor: colors.bgSecondary,
+          backgroundColor: colors.surfaceCard,
           borderTopColor: colors.borderSubtle,
+          elevation: 0,
+          shadowOpacity: 0,
         },
         headerStyle: {
           backgroundColor: colors.bgSecondary,
