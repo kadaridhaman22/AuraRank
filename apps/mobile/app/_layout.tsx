@@ -1,5 +1,5 @@
 import { useFonts } from 'expo-font';
-import { DarkTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
@@ -22,7 +22,7 @@ export const unstable_settings = {
 SplashScreen.preventAutoHideAsync();
 
 const AuraRankNavTheme = {
-  ...DarkTheme,
+  ...DefaultTheme,
   colors: {
     ...DarkTheme.colors,
     primary: colors.crimson,
@@ -30,7 +30,7 @@ const AuraRankNavTheme = {
     card: colors.bgSecondary,
     text: colors.textPrimary,
     border: colors.borderSubtle,
-    notification: colors.crimsonBright,
+    notification: colors.crimson,
   },
 };
 
@@ -55,7 +55,7 @@ export default function RootLayout() {
 
   return (
     <ThemeProvider value={AuraRankNavTheme}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <AuthProvider>
         <WorkoutSessionProvider>
           <AuthGate />
