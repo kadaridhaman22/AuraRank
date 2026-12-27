@@ -28,6 +28,7 @@ import {
   WorkoutTemplateExerciseSchema,
   WorkoutTemplateSchema,
   XpLedgerRowSchema,
+  z,
   type Achievement,
   type ActiveQuestItem,
   type Character,
@@ -56,7 +57,6 @@ import {
   type WorkoutTemplateExercise,
   type XpLedgerRow,
 } from '@aurarank/core';
-import { z } from 'zod';
 import { requireSupabase } from './client';
 
 export async function fetchOwnProfile(userId: string): Promise<UserFitnessProfile | null> {

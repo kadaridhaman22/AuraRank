@@ -1,3 +1,4 @@
+export { z } from 'zod';
 export * from './schemas/common';
 export * from './schemas/profile';
 export * from './schemas/character';
