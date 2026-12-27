@@ -8,8 +8,13 @@ export const QuestRuleTypeSchema = z.enum([
   'complete_workouts',
   'working_sets',
   'cardio_minutes',
+  'strength_sets',
+  'bodyweight_sets',
 ]);
 export type QuestRuleType = z.infer<typeof QuestRuleTypeSchema>;
+
+export const QuestFocusCategorySchema = z.enum(['strength', 'bodyweight', 'cardio']);
+export type QuestFocusCategory = z.infer<typeof QuestFocusCategorySchema>;
 
 export const QuestSchema = z.object({
   id: UuidSchema,
@@ -21,6 +26,8 @@ export const QuestSchema = z.object({
   target_value: z.number().int().positive(),
   reward_account_xp: z.number().int().nonnegative(),
   reward_shards: z.number().int().nonnegative(),
+  character_slug: z.string().nullable().optional(),
+  focus_category: QuestFocusCategorySchema.nullable().optional(),
   is_active: z.boolean(),
 });
 export type Quest = z.infer<typeof QuestSchema>;
@@ -38,6 +45,8 @@ export const ActiveQuestItemSchema = z.object({
   progress_value: z.number().int().nonnegative(),
   reward_account_xp: z.number().int().nonnegative(),
   reward_shards: z.number().int().nonnegative(),
+  character_slug: z.string().nullable().optional(),
+  focus_category: QuestFocusCategorySchema.nullable().optional(),
   period_key: z.string().min(1),
   completed_at: IsoDatetimeSchema.nullable(),
   claimed_at: IsoDatetimeSchema.nullable(),

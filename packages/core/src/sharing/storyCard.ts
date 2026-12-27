@@ -1,7 +1,9 @@
 import { CHARACTER_CATALOG } from '../characters/catalog';
 import { getHeroRankInfo } from '../ranking/heroRanks';
+import { summarizeWorkoutSets } from '../workout/workoutDetail';
 import type { RankTier, StarterCharacterSlug } from '../schemas/common';
 import type { LiftPrBreakdown, SavedStrengthAssessment } from '../schemas/ranking';
+import type { WorkoutSession, WorkoutSetRecord } from '../schemas/workout';
 
 export type StoryCardTheme = 'cobalt' | 'crimson' | 'gold';
 export type StoryCardMode = 'rank' | 'workout';
@@ -193,4 +195,36 @@ export function buildStoryShareCaption(card: StoryCardModel): string {
   const base = `${card.username} · ${card.headline} | ${card.heroName} (${card.stageTitle})`;
   const statsSummary = card.stats.map((s) => `${s.label}: ${s.value}`).join(' · ');
   return `${base}\n${statsSummary}\n#AuraRank`;
+}
+
+/**
+ * Builds a StoryWorkoutSummaryInput from a persisted workout row and its set records
+ * so workout story cards reflect real exercises, sets, volume, and PRs.
+ */
+export function buildStoryWorkoutSummaryFromRecords(params: {
+  workout: Pick<WorkoutSession, 'title' | 'active_seconds' | 'duration_seconds' | 'xp_awarded'>;
+  sets: ReadonlyArray<
+    Pick<WorkoutSetRecord, 'exercise_id' | 'reps' | 'weight_kg' | 'duration_seconds' | 'is_warmup' | 'is_pr'>
+  >;
+  accountLevel: number;
+  rankTier: RankTier;
+  streakWeeks: number;
+}): StoryWorkoutSummaryInput {
+  const { workout, sets, accountLevel, rankTier, streakWeeks } = params;
+  const summary = summarizeWorkoutSets(sets);
+  const exerciseCount = new Set(sets.map((set) => set.exercise_id)).size;
+
+  return {
+    title: workout.title,
+    durationSeconds: workout.active_seconds ?? workout.duration_seconds,
+    exerciseCount,
+    completedSets: sets.length,
+    workingSets: summary.workingSets,
+    totalVolumeKg: Math.round(summary.volumeKg),
+    xpAwarded: workout.xp_awarded,
+    accountLevel,
+    rankTier,
+    streakWeeks,
+    prsHit: summary.prSets,
+  };
 }

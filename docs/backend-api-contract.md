@@ -6,7 +6,7 @@ All progression writes go strictly through Supabase `supabase.rpc(...)` calls. N
 Call once after initial sign-up onboarding.
 - **Params:**
   - `p_username: string` (`^[a-zA-Z0-9_]{3,24}$`)
-  - `p_starter_character_slug?: 'kairo-vanguard' | 'ren-striker' | 'aria-sage'`
+  - `p_starter_character_slug?: StarterCharacterSlug` (any of the 10 active starter companions in `CHARACTER_CATALOG`, default `'kairo-vanguard'`)
   - `p_timezone?: string` (default `'Asia/Kolkata'`)
   - `p_weekly_target?: number` (`1..7`, default `3`)
   - `p_experience_level?: 'beginner' | 'intermediate' | 'advanced'`
@@ -23,7 +23,7 @@ Call once after initial sign-up onboarding.
 ## 3. `sync_active_quests`
 Call when opening Home / Quests screen to initialize today's daily and this week's weekly quests.
 - **Params:** None
-- **Returns:** Array of `{ user_quest_id, quest_id, slug, cadence, title, description, rule_type, target_value, progress_value, reward_account_xp, reward_shards, period_key, completed_at, claimed_at }`
+- **Returns:** Array of `{ user_quest_id, quest_id, slug, cadence, title, description, rule_type, target_value, progress_value, reward_account_xp, reward_shards, character_slug, focus_category, period_key, completed_at, claimed_at }`
 
 ## 4. `complete_workout`
 Atomic workout save + anti-cheat + XP + PRs + streaks + quests + achievements.
@@ -69,3 +69,8 @@ Atomic custom routine update (verifies ownership and `is_official = FALSE`, upda
 Persists calibrated strength ranking, bodyweight, age, split schedule, and lift PRs onto the caller's profile.
 - **Params:** `{ p_experience_level, p_bodyweight_kg, p_age, p_gym_split_preset, p_split_schedule (7-day JSON array), p_lift_prs (JSON object), p_strength_rank_tier ('E'..'S'), p_strength_assessment (JSON object) }`
 - **Returns:** `{ status: 'saved', strength_rank_tier }`
+
+## 12. `ensure_starter_characters`
+Idempotently unlocks any missing active Stage 1 starter companions for the caller's initialized profile.
+- **Params:** None
+- **Returns:** `{ status: 'ok', unlocked_count }`

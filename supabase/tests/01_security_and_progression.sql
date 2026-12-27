@@ -488,6 +488,124 @@ BEGIN
       RAISE EXCEPTION 'SECURITY FAILURE: update_custom_workout_template modified official routine';
     END IF;
   END;
+
+  -- 7. Verify migrations 0010 & 0011: all 10 Stage 1 unlocks, rebalanced stages, focus-split quests, and 0-XP char_level
+  DECLARE
+    v_owned_count INT;
+    v_ensure_res JSONB;
+    v_bad_stage_count INT;
+    v_quests_b JSONB;
+    v_ex_squat UUID;
+    v_ex_pushup UUID;
+    v_ex_plank UUID;
+    v_w_res1 JSONB;
+    v_w_res2 JSONB;
+    v_strength_progress INT;
+    v_bw_progress INT;
+    v_cardio_progress INT;
+    v_active_char_level INT;
+  BEGIN
+    SELECT COUNT(*) INTO v_owned_count
+    FROM public.user_characters
+    WHERE user_id = auth.uid() AND current_stage = 1;
+
+    IF v_owned_count <> 10 THEN
+      RAISE EXCEPTION 'Expected initialize_profile to unlock all 10 Stage 1 starters, got %', v_owned_count;
+    END IF;
+
+    v_ensure_res := public.ensure_starter_characters();
+    IF (v_ensure_res->>'status') <> 'ok' OR (v_ensure_res->>'unlocked_count')::INT <> 0 THEN
+      RAISE EXCEPTION 'Expected idempotent ensure_starter_characters ok/0, got %', v_ensure_res;
+    END IF;
+
+    SELECT COUNT(*) INTO v_bad_stage_count
+    FROM public.character_evolution_stages
+    WHERE (stage_number = 2 AND (min_char_level <> 5 OR min_workouts_with <> 6 OR required_shards <> 75))
+       OR (stage_number = 3 AND (min_char_level <> 35 OR min_workouts_with <> 60 OR required_shards <> 800));
+
+    IF v_bad_stage_count <> 0 THEN
+      RAISE EXCEPTION 'Expected rebalanced stage 2/3 thresholds from migration 0011, found % mismatched rows', v_bad_stage_count;
+    END IF;
+
+    v_quests_b := public.sync_active_quests();
+    IF NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_quests_b) elem
+      WHERE elem->>'slug' = 'focus-strength-daily-sets' AND elem->>'focus_category' = 'strength'
+    ) THEN
+      RAISE EXCEPTION 'Expected focus-strength-daily-sets in sync_active_quests output, got %', v_quests_b;
+    END IF;
+
+    SELECT id INTO v_ex_squat FROM public.exercises WHERE slug = 'barbell-squat';
+    SELECT id INTO v_ex_pushup FROM public.exercises WHERE slug = 'push-up';
+    SELECT id INTO v_ex_plank FROM public.exercises WHERE slug = 'plank';
+
+    v_w_res1 := public.complete_workout(
+      gen_random_uuid(),
+      'Focus Quest Split Check',
+      now() - INTERVAL '25 minutes',
+      now() - INTERVAL '10 minutes',
+      NULL,
+      jsonb_build_array(
+        jsonb_build_object('exercise_id', v_ex_squat, 'reps', 8, 'weight_kg', 60),
+        jsonb_build_object('exercise_id', v_ex_squat, 'reps', 8, 'weight_kg', 60),
+        jsonb_build_object('exercise_id', v_ex_squat, 'reps', 8, 'weight_kg', 60),
+        jsonb_build_object('exercise_id', v_ex_squat, 'reps', 8, 'weight_kg', 60),
+        jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 12, 'weight_kg', 0),
+        jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 12, 'weight_kg', 0),
+        jsonb_build_object('exercise_id', v_ex_plank, 'duration_seconds', 60)
+      ),
+      900,
+      0
+    );
+
+    SELECT uq.progress_value INTO v_strength_progress
+    FROM public.user_quests uq
+    JOIN public.quests q ON q.id = uq.quest_id
+    WHERE uq.user_id = auth.uid() AND q.slug = 'focus-strength-daily-sets'
+    ORDER BY uq.period_key DESC LIMIT 1;
+
+    SELECT uq.progress_value INTO v_bw_progress
+    FROM public.user_quests uq
+    JOIN public.quests q ON q.id = uq.quest_id
+    WHERE uq.user_id = auth.uid() AND q.slug = 'focus-bodyweight-daily-sets'
+    ORDER BY uq.period_key DESC LIMIT 1;
+
+    SELECT uq.progress_value INTO v_cardio_progress
+    FROM public.user_quests uq
+    JOIN public.quests q ON q.id = uq.quest_id
+    WHERE uq.user_id = auth.uid() AND q.slug = 'focus-cardio-daily-min'
+    ORDER BY uq.period_key DESC LIMIT 1;
+
+    IF v_strength_progress <> 4 OR v_bw_progress <> 3 OR v_cardio_progress <> 0 THEN
+      RAISE EXCEPTION 'Unexpected focus quest progress: strength=% bw=% cardio=%',
+        v_strength_progress, v_bw_progress, v_cardio_progress;
+    END IF;
+
+    SELECT uc.char_level INTO v_active_char_level
+    FROM public.profiles p
+    JOIN public.user_characters uc ON uc.id = p.active_character_id
+    WHERE p.id = auth.uid();
+
+    -- Unqualified 0-XP session must preserve accurate char_level in response
+    v_w_res2 := public.complete_workout(
+      gen_random_uuid(),
+      'Short Unqualified Session',
+      now() - INTERVAL '45 minutes',
+      now() - INTERVAL '40 minutes',
+      NULL,
+      jsonb_build_array(
+        jsonb_build_object('exercise_id', v_ex_pushup, 'reps', 10)
+      ),
+      300,
+      0
+    );
+
+    IF (v_w_res2->>'xp_awarded')::INT <> 0
+       OR (v_w_res2->>'char_level')::INT <> v_active_char_level THEN
+      RAISE EXCEPTION 'Expected unqualified 0-XP workout to preserve char_level %, got %',
+        v_active_char_level, v_w_res2;
+    END IF;
+  END;
 END;
 $$;
 

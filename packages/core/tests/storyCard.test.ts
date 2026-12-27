@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildStoryCardModel,
   buildStoryShareCaption,
+  buildStoryWorkoutSummaryFromRecords,
   evaluateLiftRankAndHeroComparison,
   GYM_SPLIT_PRESETS,
   StrengthAssessmentInputSchema,
@@ -95,5 +96,59 @@ describe('storyCard builder', () => {
     const caption = buildStoryShareCaption(card);
     expect(caption).toContain('Push Power Day');
     expect(caption).toContain('#AuraRank');
+  });
+
+  it('derives workout story summary stats accurately from persisted workout set records', () => {
+    const summary = buildStoryWorkoutSummaryFromRecords({
+      workout: {
+        title: 'Upper Strength',
+        active_seconds: 1950,
+        duration_seconds: 2100,
+        xp_awarded: 245,
+      },
+      sets: [
+        {
+          exercise_id: '11111111-1111-4111-8111-111111111111',
+          reps: 10,
+          weight_kg: 40,
+          duration_seconds: null,
+          is_warmup: true,
+          is_pr: false,
+        },
+        {
+          exercise_id: '11111111-1111-4111-8111-111111111111',
+          reps: 5,
+          weight_kg: 80,
+          duration_seconds: null,
+          is_warmup: false,
+          is_pr: true,
+        },
+        {
+          exercise_id: '22222222-2222-4222-8222-222222222222',
+          reps: 8,
+          weight_kg: 60,
+          duration_seconds: null,
+          is_warmup: false,
+          is_pr: false,
+        },
+      ],
+      accountLevel: 4,
+      rankTier: 'D',
+      streakWeeks: 3,
+    });
+
+    expect(summary).toEqual({
+      title: 'Upper Strength',
+      durationSeconds: 1950,
+      exerciseCount: 2,
+      completedSets: 3,
+      workingSets: 2,
+      totalVolumeKg: 880,
+      xpAwarded: 245,
+      accountLevel: 4,
+      rankTier: 'D',
+      streakWeeks: 3,
+      prsHit: 1,
+    });
   });
 });

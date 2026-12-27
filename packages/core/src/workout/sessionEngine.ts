@@ -107,6 +107,18 @@ export function getElapsedActiveSeconds(
   return Math.floor((session.accumulatedActiveMs + runningMs) / 1000);
 }
 
+/**
+ * Computes remaining rest timer seconds from an absolute wall-clock end timestamp
+ * so rest countdowns stay accurate across renders and app backgrounding.
+ */
+export function getRemainingRestSeconds(
+  restEndsAtMs: number | null,
+  nowMs: number = Date.now(),
+): number {
+  if (restEndsAtMs === null || !Number.isFinite(restEndsAtMs)) return 0;
+  return Math.max(Math.ceil((restEndsAtMs - nowMs) / 1000), 0);
+}
+
 export function pauseWorkoutSession(
   session: ActiveWorkoutSession,
   nowMs: number = Date.now(),

@@ -7,6 +7,7 @@ import {
   buildCompleteWorkoutPayload,
   createActiveWorkoutSession,
   getElapsedActiveSeconds,
+  getRemainingRestSeconds,
   getSessionTotals,
   loadActiveWorkoutSession,
   pauseWorkoutSession,
@@ -336,5 +337,16 @@ describe('Workout session state transitions & persistence', () => {
     expect(() => buildCompleteWorkoutPayload(session, t0 + 16_200_000)).toThrow(
       '4 hours total duration',
     );
+  });
+
+  it('computes remaining rest seconds accurately from wall-clock end timestamp', () => {
+    const t0 = 1_700_000_000_000;
+    const restEndsAt = t0 + 90_000;
+
+    expect(getRemainingRestSeconds(null, t0)).toBe(0);
+    expect(getRemainingRestSeconds(restEndsAt, t0)).toBe(90);
+    expect(getRemainingRestSeconds(restEndsAt, t0 + 45_200)).toBe(45);
+    expect(getRemainingRestSeconds(restEndsAt, t0 + 90_000)).toBe(0);
+    expect(getRemainingRestSeconds(restEndsAt, t0 + 120_000)).toBe(0);
   });
 });

@@ -180,3 +180,9 @@ export const CHARACTER_CATALOG = [
 export const CHARACTER_STAGE_ASSET_KEYS = CHARACTER_CATALOG.flatMap((character) =>
   character.stages.map((stage) => stage.assetKey),
 );
+
+export const DEFAULT_EVOLUTION_REQUIREMENTS = {
+  1: { minLevel: 1, minWorkouts: 0, requiredShards: 0, tierLabel: 'Standard (Unlocked)' },
+  2: { minLevel: 5, minWorkouts: 6, requiredShards: 75, tierLabel: 'Motivating Gym Goal' },
+  3: { minLevel: 35, minWorkouts: 60, requiredShards: 800, tierLabel: 'Elite Gym Mastery' },
+} as const;
