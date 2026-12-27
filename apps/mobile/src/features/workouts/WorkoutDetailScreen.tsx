@@ -10,7 +10,7 @@ import {
 } from '@aurarank/core';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { SystemButton } from '@/src/components/SystemButton';
-import { SystemCard } from '@/src/components/SystemCard';
+import { SystemCard, SystemWindowHeader } from '@/src/components/SystemCard';
 import { SystemTag } from '@/src/components/SystemBadge';
 import {
   fetchWorkoutById,
@@ -115,7 +115,7 @@ export function WorkoutDetailScreen({ workoutId }: WorkoutDetailScreenProps) {
 
   if (loading) {
     return (
-      <ScreenContainer>
+      <ScreenContainer safeTop>
         <ActivityIndicator color={colors.crimsonBright} style={styles.loader} />
       </ScreenContainer>
     );
@@ -123,7 +123,7 @@ export function WorkoutDetailScreen({ workoutId }: WorkoutDetailScreenProps) {
 
   if (error || !loaded || !summary) {
     return (
-      <ScreenContainer>
+      <ScreenContainer safeTop>
         <SystemCard>
           <Text style={styles.error}>{error ?? 'Unable to load this workout.'}</Text>
         </SystemCard>
@@ -135,14 +135,18 @@ export function WorkoutDetailScreen({ workoutId }: WorkoutDetailScreenProps) {
   const { workout, ledger } = loaded;
 
   return (
-    <ScreenContainer>
-      <SystemCard accent="crimson">
+    <ScreenContainer safeTop>
+      <SystemCard accent="cyan">
+        <SystemWindowHeader
+          title="GATE RECORD"
+          tone="cyan"
+          rightSlot={<SystemTag label={`+${workout.xp_awarded} XP`} tone="emerald" />}
+        />
         <View style={styles.row}>
           <SystemTag
             label={capitalizeLabel(workout.validation_status)}
             tone={workout.validation_status === 'valid' ? 'emerald' : 'amber'}
           />
-          <SystemTag label={`+${workout.xp_awarded} XP`} tone="emerald" />
         </View>
         <Text style={styles.title}>{workout.title}</Text>
         <Text style={styles.body}>{new Date(workout.ended_at).toLocaleString()}</Text>

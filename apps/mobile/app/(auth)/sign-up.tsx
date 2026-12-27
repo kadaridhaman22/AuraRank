@@ -1,27 +1,43 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
+import { SystemTag } from '@/src/components/SystemBadge';
 import { SystemButton } from '@/src/components/SystemButton';
+import { SystemCard, SystemWindowHeader } from '@/src/components/SystemCard';
 import { SystemInput } from '@/src/components/SystemInput';
-import { AuthPosterBackdrop, animeBlue } from '@/src/features/auth/AuthPosterBackdrop';
+import { AuthPosterBackdrop } from '@/src/features/auth/AuthPosterBackdrop';
 import {
+  ExistingAccountError,
   sendEmailOtp,
   setAccountPassword,
+  signUpWithEmailPassword,
   verifyEmailOtp,
 } from '@/src/features/auth/authService';
 import { useAuth } from '@/src/hooks/useAuthSession';
-import { radii, spacing, typography } from '@/src/theme/tokens';
+import { colors, spacing, typography } from '@/src/theme/tokens';
 
-type SignUpStep = 'email' | 'verify' | 'password';
+type SignUpMode =
+  | 'form'
+  | 'verify_new'
+  | 'existing_account'
+  | 'existing_verify'
+  | 'existing_reset_password';
 
 export default function SignUpScreen() {
-  const { setPendingPasswordSetup, signOut } = useAuth();
-  const [step, setStep] = useState<SignUpStep>('email');
+  const router = useRouter();
+  const { setPendingPasswordSetup } = useAuth();
+
+  const [mode, setMode] = useState<SignUpMode>('form');
   const [email, setEmail] = useState('');
-  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null);
-  const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [targetEmail, setTargetEmail] = useState<string | null>(null);
+  const [existingIntent, setExistingIntent] = useState<'login' | 'reset_password'>('login');
+
+  const [code, setCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -32,46 +48,15 @@ export default function SignUpScreen() {
     };
   }, [setPendingPasswordSetup]);
 
-  const handleSendCode = async () => {
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const t = setTimeout(() => setResendCooldown((c) => Math.max(c - 1, 0)), 1000);
+    return () => clearTimeout(t);
+  }, [resendCooldown]);
+
+  const handleSignUp = async () => {
     setError(null);
     setNotice(null);
-    setLoading(true);
-    try {
-      const { email: normalized } = await sendEmailOtp(email, { shouldCreateUser: true });
-      setVerifiedEmail(normalized);
-      setCode('');
-      setStep('verify');
-      setNotice(`Verification code sent to ${normalized}. Check your inbox.`);
-    } catch (err) {
-      // Never advance to code verification if sending failed
-      setVerifiedEmail(null);
-      setStep('email');
-      setError(err instanceof Error ? err.message : 'Unable to send verification code.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyCode = async () => {
-    const target = verifiedEmail ?? email;
-    setError(null);
-    setNotice(null);
-    setLoading(true);
-    setPendingPasswordSetup(true);
-    try {
-      await verifyEmailOtp(target, code);
-      setStep('password');
-      setNotice('Email verified! Now create a password for your AuraRank account.');
-    } catch (err) {
-      setPendingPasswordSetup(false);
-      setError(err instanceof Error ? err.message : 'Verification failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleCreatePassword = async () => {
-    setError(null);
     if (password.length < 6) {
       setError('Password must be at least 6 characters.');
       return;
@@ -83,29 +68,178 @@ export default function SignUpScreen() {
 
     setLoading(true);
     try {
-      await setAccountPassword(password);
-      setPendingPasswordSetup(false);
+      const res = await signUpWithEmailPassword(email, password);
+      if (!res.session) {
+        setTargetEmail(res.email);
+        setMode('verify_new');
+        setResendCooldown(6);
+        setNotice(
+          `Confirmation link sent to ${res.email}. Tap the confirmation link in your inbox (or enter the 6-digit code if shown).`,
+        );
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save password.');
+      if (err instanceof ExistingAccountError) {
+        setTargetEmail(err.email);
+        setMode('existing_account');
+        setError(null);
+        setNotice(
+          `The email you entered (${err.email}) is already registered. This account already exists.`,
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to create account.');
+      }
     } finally {
       setLoading(false);
     }
   };
 
+  const handleSendExistingOtp = async (intent: 'login' | 'reset_password') => {
+    if (resendCooldown > 0) return;
+    const recipient = targetEmail ?? email;
+    setExistingIntent(intent);
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+    try {
+      const { email: normalized } = await sendEmailOtp(recipient, { shouldCreateUser: false });
+      setTargetEmail(normalized);
+      setCode('');
+      setMode('existing_verify');
+      setResendCooldown(6);
+      setNotice(
+        intent === 'reset_password'
+          ? `OTP / verification email sent to ${normalized}. Enter the 6-digit OTP (or tap the link) to change your password.`
+          : `OTP / sign-in email sent to ${normalized}. Enter the 6-digit OTP (or tap the link) to sign in.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to send OTP to this email.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyNewAccountCode = async () => {
+    const recipient = targetEmail ?? email;
+    setError(null);
+    setLoading(true);
+    try {
+      await verifyEmailOtp(recipient, code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verification failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyExistingCode = async () => {
+    const recipient = targetEmail ?? email;
+    setError(null);
+    setLoading(true);
+    if (existingIntent === 'reset_password') {
+      setPendingPasswordSetup(true);
+    }
+    try {
+      await verifyEmailOtp(recipient, code);
+      if (existingIntent === 'reset_password') {
+        setMode('existing_reset_password');
+        setNotice('Email verified. Enter your new password below.');
+      }
+    } catch (err) {
+      setPendingPasswordSetup(false);
+      setError(err instanceof Error ? err.message : 'OTP verification failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSaveNewPassword = async () => {
+    setError(null);
+    if (newPassword.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await setAccountPassword(newPassword);
+      setPendingPasswordSetup(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to change password.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendNewAccount = async () => {
+    if (resendCooldown > 0) return;
+    const recipient = targetEmail ?? email;
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+    try {
+      const { email: normalized } = await sendEmailOtp(recipient, { shouldCreateUser: true });
+      setResendCooldown(6);
+      setNotice(`Verification email sent to ${normalized}. Check your inbox (and spam).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to resend email.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resetToForm = () => {
+    setPendingPasswordSetup(false);
+    setMode('form');
+    setCode('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setError(null);
+    setNotice(null);
+  };
+
   return (
     <AuthPosterBackdrop>
       <View style={styles.hero}>
-        <View style={styles.systemPill}>
-          <Text style={styles.systemPillText}>NEW RECRUIT · STEP {step === 'email' ? '1' : step === 'verify' ? '2' : '3'} OF 3</Text>
-        </View>
-        <Text style={styles.title}>Create Hunter Account</Text>
+        <SystemTag
+          label={
+            mode === 'existing_account' || mode === 'existing_verify' || mode === 'existing_reset_password'
+              ? 'Account Already Exists'
+              : mode === 'verify_new'
+                ? 'Verify Email'
+                : 'New Account'
+          }
+          tone={mode === 'existing_account' ? 'amber' : 'cyan'}
+        />
+        <Text style={styles.title}>
+          {mode === 'existing_account' || mode === 'existing_verify' || mode === 'existing_reset_password'
+            ? 'This account already exists'
+            : 'Create account'}
+        </Text>
         <Text style={styles.subtitle}>
-          Verify your email with a one-time code, then create your account password.
+          {mode === 'existing_account'
+            ? `The mail you entered (${targetEmail}) is already registered. Send an OTP to sign in or change your password.`
+            : mode === 'existing_verify'
+              ? `Verify ${targetEmail} using the OTP or link sent to your inbox.`
+              : mode === 'existing_reset_password'
+                ? `Create a new password for ${targetEmail}.`
+                : 'Sign up with your email and password to sync workouts and companions across devices.'}
         </Text>
       </View>
 
-      <View style={styles.cardAccent}>
-        {step === 'email' ? (
+      <SystemCard accent={mode === 'existing_account' ? 'amber' : 'cyan'}>
+        <SystemWindowHeader
+          title={
+            mode === 'existing_account' || mode === 'existing_verify' || mode === 'existing_reset_password'
+              ? 'Account Recovery & OTP'
+              : 'Email Sign-Up'
+          }
+          tone={mode === 'existing_account' ? 'amber' : 'cyan'}
+        />
+
+        {mode === 'form' ? (
           <View style={styles.formGap}>
             <SystemInput
               label="Email Address"
@@ -114,71 +248,13 @@ export default function SignUpScreen() {
               autoCapitalize="none"
               keyboardType="email-address"
               placeholder="hunter@example.com"
-              style={styles.blueInput}
             />
-            <SystemButton
-              label="Send Verification Code"
-              onPress={handleSendCode}
-              loading={loading}
-              style={styles.primaryBlueBtn}
-            />
-          </View>
-        ) : step === 'verify' ? (
-          <View style={styles.formGap}>
-            <Text style={styles.stepTitle}>Enter Inbox Code</Text>
-            <Text style={styles.stepHint}>
-              We sent a one-time verification code to {verifiedEmail}.
-            </Text>
-            <SystemInput
-              label="Verification Code"
-              value={code}
-              onChangeText={setCode}
-              keyboardType="number-pad"
-              placeholder="123456"
-              style={styles.blueInput}
-            />
-            <SystemButton
-              label="Verify Email Code"
-              onPress={handleVerifyCode}
-              loading={loading}
-              style={styles.primaryBlueBtn}
-            />
-            <View style={styles.inlineActions}>
-              <SystemButton
-                label="Resend Code"
-                variant="secondary"
-                onPress={handleSendCode}
-                disabled={loading}
-                style={styles.inlineBtn}
-              />
-              <SystemButton
-                label="Change Email"
-                variant="ghost"
-                onPress={() => {
-                  setStep('email');
-                  setVerifiedEmail(null);
-                  setCode('');
-                  setError(null);
-                  setNotice(null);
-                }}
-                disabled={loading}
-                style={styles.inlineBtn}
-              />
-            </View>
-          </View>
-        ) : (
-          <View style={styles.formGap}>
-            <Text style={styles.stepTitle}>Create Password</Text>
-            <Text style={styles.stepHint}>
-              Email {verifiedEmail} is confirmed. Set your password to finish registration.
-            </Text>
             <SystemInput
               label="Password"
               value={password}
               onChangeText={setPassword}
               secureTextEntry
               placeholder="Min 6 characters"
-              style={styles.blueInput}
             />
             <SystemInput
               label="Confirm Password"
@@ -186,26 +262,143 @@ export default function SignUpScreen() {
               onChangeText={setConfirmPassword}
               secureTextEntry
               placeholder="Re-enter password"
-              style={styles.blueInput}
+            />
+            <SystemButton label="Create Account" onPress={handleSignUp} loading={loading} />
+          </View>
+        ) : mode === 'existing_account' ? (
+          <View style={styles.formGap}>
+            <Text style={styles.stepTitle}>Already Registered: {targetEmail}</Text>
+            <Text style={styles.stepHint}>
+              Choose an option below to send an OTP to your mail:
+            </Text>
+            <SystemButton
+              label={
+                resendCooldown > 0
+                  ? `Wait ${resendCooldown}s`
+                  : 'Send OTP to Email to Sign In'
+              }
+              onPress={() => handleSendExistingOtp('login')}
+              loading={loading && existingIntent === 'login'}
+              disabled={loading || resendCooldown > 0}
             />
             <SystemButton
-              label="Save Password & Continue"
-              onPress={handleCreatePassword}
-              loading={loading}
-              style={styles.primaryBlueBtn}
+              label={
+                resendCooldown > 0
+                  ? `Wait ${resendCooldown}s`
+                  : 'Change Password by Sending OTP'
+              }
+              variant="secondary"
+              onPress={() => handleSendExistingOtp('reset_password')}
+              loading={loading && existingIntent === 'reset_password'}
+              disabled={loading || resendCooldown > 0}
             />
             <SystemButton
-              label="Cancel & Switch Account"
+              label="Sign In with Existing Password"
               variant="ghost"
-              onPress={() => {
-                void signOut().then(() => {
-                  setStep('email');
-                  setVerifiedEmail(null);
-                  setCode('');
-                  setPassword('');
-                  setConfirmPassword('');
-                });
-              }}
+              onPress={() => router.replace('/(auth)/sign-in')}
+              disabled={loading}
+            />
+            <SystemButton
+              label="Use a Different Email"
+              variant="ghost"
+              onPress={resetToForm}
+              disabled={loading}
+            />
+          </View>
+        ) : mode === 'existing_verify' ? (
+          <View style={styles.formGap}>
+            <Text style={styles.stepTitle}>
+              {existingIntent === 'reset_password'
+                ? 'Verify OTP to Change Password'
+                : 'Verify OTP to Sign In'}
+            </Text>
+            <SystemInput
+              label="Email OTP Code"
+              value={code}
+              onChangeText={setCode}
+              keyboardType="number-pad"
+              placeholder="123456"
+            />
+            <SystemButton
+              label={
+                existingIntent === 'reset_password'
+                  ? 'Verify OTP & Change Password'
+                  : 'Verify OTP & Sign In'
+              }
+              onPress={handleVerifyExistingCode}
+              loading={loading}
+              disabled={code.trim().length < 6}
+            />
+            <SystemButton
+              label={
+                resendCooldown > 0
+                  ? `Resend OTP (${resendCooldown}s)`
+                  : 'Resend OTP to Email'
+              }
+              variant="secondary"
+              onPress={() => handleSendExistingOtp(existingIntent)}
+              disabled={loading || resendCooldown > 0}
+            />
+            <SystemButton
+              label="Back"
+              variant="ghost"
+              onPress={() => setMode('existing_account')}
+              disabled={loading}
+            />
+          </View>
+        ) : mode === 'existing_reset_password' ? (
+          <View style={styles.formGap}>
+            <Text style={styles.stepTitle}>Set New Password</Text>
+            <SystemInput
+              label="New Password"
+              value={newPassword}
+              onChangeText={setNewPassword}
+              secureTextEntry
+              placeholder="Min 6 characters"
+            />
+            <SystemInput
+              label="Confirm New Password"
+              value={confirmNewPassword}
+              onChangeText={setConfirmNewPassword}
+              secureTextEntry
+              placeholder="Re-enter new password"
+            />
+            <SystemButton
+              label="Save New Password & Enter"
+              onPress={handleSaveNewPassword}
+              loading={loading}
+            />
+          </View>
+        ) : (
+          <View style={styles.formGap}>
+            <Text style={styles.stepTitle}>Confirm {targetEmail}</Text>
+            <Text style={styles.stepHint}>
+              Tap the confirmation link sent to your email, or enter the 6-digit OTP code below if
+              your inbox shows one.
+            </Text>
+            <SystemInput
+              label="Email OTP Code"
+              value={code}
+              onChangeText={setCode}
+              keyboardType="number-pad"
+              placeholder="123456"
+            />
+            <SystemButton
+              label="Verify OTP"
+              onPress={handleVerifyNewAccountCode}
+              loading={loading}
+              disabled={code.trim().length < 6}
+            />
+            <SystemButton
+              label={resendCooldown > 0 ? `Resend Email (${resendCooldown}s)` : 'Resend OTP / Email'}
+              variant="secondary"
+              onPress={handleResendNewAccount}
+              disabled={loading || resendCooldown > 0}
+            />
+            <SystemButton
+              label="Use Different Email"
+              variant="ghost"
+              onPress={resetToForm}
               disabled={loading}
             />
           </View>
@@ -213,7 +406,7 @@ export default function SignUpScreen() {
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
         {notice ? <Text style={styles.notice}>{notice}</Text> : null}
-      </View>
+      </SystemCard>
 
       <View style={styles.footer}>
         <Text style={styles.footerText}>Already registered?</Text>
@@ -230,74 +423,35 @@ const styles = StyleSheet.create({
     paddingTop: spacing.lg,
     gap: spacing.sm,
   },
-  systemPill: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: spacing.sm + 4,
-    paddingVertical: spacing.xs,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: animeBlue.cyan,
-    backgroundColor: animeBlue.cyanMuted,
-  },
-  systemPillText: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1.1,
-    color: animeBlue.cyan,
-  },
   title: {
     ...typography.h1,
     fontSize: 30,
-    color: animeBlue.textPrimary,
+    color: colors.textPrimary,
   },
   subtitle: {
     ...typography.body,
-    color: animeBlue.textSecondary,
-  },
-  cardAccent: {
-    backgroundColor: animeBlue.cardElevated,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: animeBlue.borderGlow,
-    padding: spacing.lg,
-    gap: spacing.md,
+    color: colors.textSecondary,
   },
   formGap: {
     gap: spacing.md,
   },
   stepTitle: {
     ...typography.h3,
-    color: animeBlue.textPrimary,
+    color: colors.textPrimary,
   },
   stepHint: {
     ...typography.caption,
-    color: animeBlue.textSecondary,
+    color: colors.textSecondary,
     lineHeight: 18,
-  },
-  blueInput: {
-    backgroundColor: animeBlue.inputBg,
-    borderColor: animeBlue.borderSubtle,
-    color: animeBlue.textPrimary,
-  },
-  primaryBlueBtn: {
-    backgroundColor: animeBlue.primary,
-    borderColor: animeBlue.primaryBorder,
-  },
-  inlineActions: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  inlineBtn: {
-    flex: 1,
   },
   error: {
     ...typography.caption,
-    color: animeBlue.danger,
+    color: colors.crimsonBright,
     lineHeight: 18,
   },
   notice: {
     ...typography.caption,
-    color: animeBlue.emerald,
+    color: colors.emerald,
     lineHeight: 18,
   },
   footer: {
@@ -308,11 +462,11 @@ const styles = StyleSheet.create({
   },
   footerText: {
     ...typography.body,
-    color: animeBlue.textSecondary,
+    color: colors.textSecondary,
   },
   link: {
     ...typography.body,
-    color: animeBlue.cyan,
+    color: colors.systemBlueBright,
     fontWeight: '700',
   },
 });

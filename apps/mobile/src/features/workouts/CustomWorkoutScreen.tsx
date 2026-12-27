@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { Exercise, TemplateDifficulty, TemplateEnvironment } from '@aurarank/core';
+import { NumericDraftInput } from '@/src/components/NumericDraftInput';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { SystemButton } from '@/src/components/SystemButton';
 import { SystemCard } from '@/src/components/SystemCard';
@@ -17,6 +18,7 @@ import {
 import { useAuth } from '@/src/hooks/useAuthSession';
 import { useWorkoutSession } from '@/src/hooks/useWorkoutSession';
 import { colors, radii, spacing, typography } from '@/src/theme/tokens';
+import { confirmAction } from '@/src/utilities/confirmAction';
 import { capitalizeLabel } from '@/src/utilities/format';
 
 interface DraftExercise {
@@ -36,7 +38,7 @@ interface CustomWorkoutScreenProps {
 export function CustomWorkoutScreen({ editTemplateId = null }: CustomWorkoutScreenProps) {
   const router = useRouter();
   const { profile } = useAuth();
-  const { startTemplateWorkout } = useWorkoutSession();
+  const { session, startTemplateWorkout, cancelWorkout } = useWorkoutSession();
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -117,24 +119,12 @@ export function CustomWorkoutScreen({ editTemplateId = null }: CustomWorkoutScre
     setItems((prev) => prev.filter((it) => it.localId !== localId));
   };
 
-  const handleSave = async (startImmediately: boolean) => {
+  const saveAndOptionallyStart = async (
+    startImmediately: boolean,
+    replaceExistingSession: boolean,
+  ) => {
     if (!profile) return;
     setError(null);
-
-    // Never fall back to creating a new routine when the edit target failed to load.
-    if (isEditRoute && !editingId) {
-      setError('This routine is still loading or cannot be edited.');
-      return;
-    }
-
-    if (title.trim().length < 2) {
-      setError('Routine title must be at least 2 characters.');
-      return;
-    }
-    if (items.length === 0) {
-      setError('Add at least one exercise to your custom routine.');
-      return;
-    }
 
     setSaving(true);
     try {
@@ -173,6 +163,9 @@ export function CustomWorkoutScreen({ editTemplateId = null }: CustomWorkoutScre
       });
 
       if (startImmediately) {
+        if (replaceExistingSession) {
+          await cancelWorkout();
+        }
         await startTemplateWorkout({
           templateId: created.id,
           title: created.title,
@@ -195,8 +188,45 @@ export function CustomWorkoutScreen({ editTemplateId = null }: CustomWorkoutScre
     }
   };
 
+  const handleSave = (startImmediately: boolean) => {
+    if (!profile) return;
+    setError(null);
+
+    // Never fall back to creating a new routine when the edit target failed to load.
+    if (isEditRoute && !editingId) {
+      setError('This routine is still loading or cannot be edited.');
+      return;
+    }
+
+    if (title.trim().length < 2) {
+      setError('Routine title must be at least 2 characters.');
+      return;
+    }
+    if (items.length === 0) {
+      setError('Add at least one exercise to your custom routine.');
+      return;
+    }
+
+    if (startImmediately && session) {
+      const hasUnsynced = Boolean(session.pendingSubmission);
+      confirmAction({
+        title: 'Active Workout Exists',
+        message: hasUnsynced
+          ? `"${session.title}" has not synced yet. Starting this new routine will discard its unsynced sets.`
+          : `You already have "${session.title}" in progress. Save this routine and replace your active session?`,
+        confirmLabel: 'Save & Replace',
+        cancelLabel: 'Keep Current',
+        destructive: true,
+        onConfirm: () => saveAndOptionallyStart(true, true),
+      });
+      return;
+    }
+
+    void saveAndOptionallyStart(startImmediately, false);
+  };
+
   return (
-    <ScreenContainer>
+    <ScreenContainer safeTop>
       <View style={styles.header}>
         <SystemTag label="CUSTOM ROUTINE" tone="cyan" />
         <Text style={styles.title}>
@@ -264,52 +294,52 @@ export function CustomWorkoutScreen({ editTemplateId = null }: CustomWorkoutScre
           <View style={styles.inputsRow}>
             <View style={styles.inputCol}>
               <Text style={styles.smallLabel}>Sets</Text>
-              <TextInput
+              <NumericDraftInput
                 style={styles.numInput}
-                keyboardType="number-pad"
-                value={String(it.targetSets)}
-                onChangeText={(txt) => {
-                  const v = parseInt(txt, 10);
-                  updateItem(it.localId, {
-                    targetSets: Number.isNaN(v) ? 1 : Math.min(Math.max(v, 1), 20),
-                  });
-                }}
+                value={it.targetSets}
+                min={1}
+                max={20}
+                fallbackValue={1}
+                onCommit={(targetSets) => updateItem(it.localId, { targetSets })}
               />
             </View>
             <View style={styles.inputCol}>
               <Text style={styles.smallLabel}>
                 {it.targetDurationSeconds !== null ? 'Sec' : 'Reps'}
               </Text>
-              <TextInput
-                style={styles.numInput}
-                keyboardType="number-pad"
-                value={String(it.targetDurationSeconds ?? it.targetRepsMin ?? 10)}
-                onChangeText={(txt) => {
-                  const v = parseInt(txt, 10);
-                  if (it.targetDurationSeconds !== null) {
-                    updateItem(it.localId, {
-                      targetDurationSeconds: Number.isNaN(v) ? 30 : Math.min(Math.max(v, 5), 7200),
-                    });
-                  } else {
-                    updateItem(it.localId, {
-                      targetRepsMin: Number.isNaN(v) ? 10 : Math.min(Math.max(v, 1), 500),
-                    });
+              {it.targetDurationSeconds !== null ? (
+                <NumericDraftInput
+                  style={styles.numInput}
+                  value={it.targetDurationSeconds}
+                  min={5}
+                  max={7200}
+                  fallbackValue={30}
+                  onCommit={(targetDurationSeconds) =>
+                    updateItem(it.localId, { targetDurationSeconds })
                   }
-                }}
-              />
+                />
+              ) : (
+                <NumericDraftInput
+                  style={styles.numInput}
+                  value={it.targetRepsMin ?? 10}
+                  min={1}
+                  max={500}
+                  fallbackValue={10}
+                  onCommit={(targetRepsMin) =>
+                    updateItem(it.localId, { targetRepsMin })
+                  }
+                />
+              )}
             </View>
             <View style={styles.inputCol}>
               <Text style={styles.smallLabel}>Rest (s)</Text>
-              <TextInput
+              <NumericDraftInput
                 style={styles.numInput}
-                keyboardType="number-pad"
-                value={String(it.restSeconds)}
-                onChangeText={(txt) => {
-                  const v = parseInt(txt, 10);
-                  updateItem(it.localId, {
-                    restSeconds: Number.isNaN(v) ? 90 : Math.min(Math.max(v, 10), 600),
-                  });
-                }}
+                value={it.restSeconds}
+                min={10}
+                max={600}
+                fallbackValue={90}
+                onCommit={(restSeconds) => updateItem(it.localId, { restSeconds })}
               />
             </View>
           </View>
@@ -370,7 +400,7 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     backgroundColor: colors.bgPrimary,
   },
-  chipActive: { backgroundColor: colors.crimsonMuted, borderColor: colors.crimsonBright },
+  chipActive: { backgroundColor: colors.systemBlueMuted, borderColor: colors.cyan },
   chipText: { ...typography.caption, color: colors.textSecondary, fontWeight: '700' },
   chipTextActive: { color: colors.textPrimary },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

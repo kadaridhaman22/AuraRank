@@ -2,8 +2,8 @@ import type { ImageSourcePropType } from 'react-native';
 
 /**
  * Static stage-key registry for the local character art pipeline.
- * Approved portraits live under apps/mobile/assets/characters/ and use static
- * require(...) calls for Expo Metro bundling; remaining slots use placeholders.
+ * All 30 companion stage portraits (10 companions × 3 stages) live under
+ * apps/mobile/assets/characters/ and use static require(...) calls for Expo Metro bundling.
  */
 export interface CharacterStageAssetSlot {
   characterSlug: string;
@@ -145,14 +145,54 @@ export const CHARACTER_STAGE_ASSET_REGISTRY = {
     status: 'ready',
     source: require('../../../assets/characters/mira_stage_1.jpg'),
   },
-  mira_stage_2: { characterSlug: 'mira-verdantscout', stageNumber: 2, status: 'placeholder', source: null },
-  mira_stage_3: { characterSlug: 'mira-verdantscout', stageNumber: 3, status: 'placeholder', source: null },
-  elara_stage_1: { characterSlug: 'elara-moonblade', stageNumber: 1, status: 'placeholder', source: null },
-  elara_stage_2: { characterSlug: 'elara-moonblade', stageNumber: 2, status: 'placeholder', source: null },
-  elara_stage_3: { characterSlug: 'elara-moonblade', stageNumber: 3, status: 'placeholder', source: null },
-  talia_stage_1: { characterSlug: 'talia-frostoracle', stageNumber: 1, status: 'placeholder', source: null },
-  talia_stage_2: { characterSlug: 'talia-frostoracle', stageNumber: 2, status: 'placeholder', source: null },
-  talia_stage_3: { characterSlug: 'talia-frostoracle', stageNumber: 3, status: 'placeholder', source: null },
+  mira_stage_2: {
+    characterSlug: 'mira-verdantscout',
+    stageNumber: 2,
+    status: 'ready',
+    source: require('../../../assets/characters/mira_stage_2.jpg'),
+  },
+  mira_stage_3: {
+    characterSlug: 'mira-verdantscout',
+    stageNumber: 3,
+    status: 'ready',
+    source: require('../../../assets/characters/mira_stage_3.jpg'),
+  },
+  elara_stage_1: {
+    characterSlug: 'elara-moonblade',
+    stageNumber: 1,
+    status: 'ready',
+    source: require('../../../assets/characters/elara_stage_1.jpg'),
+  },
+  elara_stage_2: {
+    characterSlug: 'elara-moonblade',
+    stageNumber: 2,
+    status: 'ready',
+    source: require('../../../assets/characters/elara_stage_2.jpg'),
+  },
+  elara_stage_3: {
+    characterSlug: 'elara-moonblade',
+    stageNumber: 3,
+    status: 'ready',
+    source: require('../../../assets/characters/elara_stage_3.jpg'),
+  },
+  talia_stage_1: {
+    characterSlug: 'talia-frostoracle',
+    stageNumber: 1,
+    status: 'ready',
+    source: require('../../../assets/characters/talia_stage_1.jpg'),
+  },
+  talia_stage_2: {
+    characterSlug: 'talia-frostoracle',
+    stageNumber: 2,
+    status: 'ready',
+    source: require('../../../assets/characters/talia_stage_2.jpg'),
+  },
+  talia_stage_3: {
+    characterSlug: 'talia-frostoracle',
+    stageNumber: 3,
+    status: 'ready',
+    source: require('../../../assets/characters/talia_stage_3.jpg'),
+  },
 } as const satisfies Record<string, CharacterStageAssetSlot>;
 
 export function resolveCharacterStageAsset(assetKey?: string | null) {

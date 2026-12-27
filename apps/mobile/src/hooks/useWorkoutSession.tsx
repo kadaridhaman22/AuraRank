@@ -14,6 +14,7 @@ import {
   clearActiveWorkoutSession,
   createActiveWorkoutSession,
   getElapsedActiveSeconds,
+  getRemainingRestSeconds,
   getSessionTotals,
   loadActiveWorkoutSession,
   pauseWorkoutSession,
@@ -61,7 +62,7 @@ interface WorkoutSessionContextValue {
   lastCompletion: WorkoutCompletionSummary | null;
   startBlankWorkout: (title?: string) => Promise<void>;
   startTemplateWorkout: (params: {
-    templateId: string;
+    templateId?: string | null;
     title: string;
     exercises: TemplateExerciseSeed[];
   }) => Promise<void>;
@@ -90,16 +91,16 @@ const WorkoutSessionContext = createContext<WorkoutSessionContextValue | undefin
 );
 
 export function WorkoutSessionProvider({ children }: { children: React.ReactNode }) {
-  const { session: authSession, refreshProfile, refreshQuests } = useAuth();
+  const { session: authSession, refreshProfile } = useAuth();
   const activeUserId = authSession?.user.id ?? null;
 
   const [session, setSession] = useState<ActiveWorkoutSession | null>(null);
   const [scopedUserId, setScopedUserId] = useState<string | null>(activeUserId);
   const [restoring, setRestoring] = useState(Boolean(activeUserId));
   const [submitting, setSubmitting] = useState(false);
-  // Wall-clock tick used to derive elapsed active time (see elapsedSeconds below)
+  // Wall-clock tick used to derive elapsed active time & wall-clock rest countdown
   const [clockMs, setClockMs] = useState(() => Date.now());
-  const [restRemainingSeconds, setRestRemainingSeconds] = useState(0);
+  const [restEndsAtMs, setRestEndsAtMs] = useState<number | null>(null);
   const [restTotalSeconds, setRestTotalSeconds] = useState(0);
   const [lastCompletion, setLastCompletion] = useState<WorkoutCompletionSummary | null>(
     null,
@@ -117,7 +118,7 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
   if (scopedUserId !== activeUserId) {
     setScopedUserId(activeUserId);
     setSession(null);
-    setRestRemainingSeconds(0);
+    setRestEndsAtMs(null);
     setRestTotalSeconds(0);
     setLastCompletion(null);
     setSubmitting(false);
@@ -176,18 +177,19 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
     [updateAndPersist],
   );
 
-  // Live workout clock & rest timer ticker
+  // Live workout clock & wall-clock rest timer ticker (keyed on presence, not session object)
+  const hasSession = Boolean(session);
   useEffect(() => {
-    if (!session) return;
+    if (!hasSession) return;
     const timer = setInterval(() => {
       setClockMs(Date.now());
-      setRestRemainingSeconds((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
-  }, [session]);
+  }, [hasSession]);
 
   // Derived, so no state has to be synced in an effect; getElapsedActiveSeconds clamps negative run time
   const elapsedSeconds = session ? getElapsedActiveSeconds(session, clockMs) : 0;
+  const restRemainingSeconds = getRemainingRestSeconds(restEndsAtMs, clockMs);
 
   const startBlankWorkout = useCallback(async (title = 'Custom Workout') => {
     const ownerId = activeUserIdRef.current;
@@ -205,13 +207,14 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
     if (epoch !== userEpochRef.current || activeUserIdRef.current !== ownerId) {
       return;
     }
+    setClockMs(Date.now());
     setLastCompletion(null);
     setSession(next);
   }, []);
 
   const startTemplateWorkout = useCallback(
     async (params: {
-      templateId: string;
+      templateId?: string | null;
       title: string;
       exercises: TemplateExerciseSeed[];
     }) => {
@@ -231,6 +234,7 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
       if (epoch !== userEpochRef.current || activeUserIdRef.current !== ownerId) {
         return;
       }
+      setClockMs(Date.now());
       setLastCompletion(null);
       setSession(next);
     },
@@ -238,11 +242,15 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
   );
 
   const pauseWorkout = useCallback(() => {
-    updateAndPersist((prev) => pauseWorkoutSession(prev));
+    const now = Date.now();
+    setClockMs(now);
+    updateAndPersist((prev) => pauseWorkoutSession(prev, now));
   }, [updateAndPersist]);
 
   const resumeWorkout = useCallback(() => {
-    updateAndPersist((prev) => resumeWorkoutSession(prev));
+    const now = Date.now();
+    setClockMs(now);
+    updateAndPersist((prev) => resumeWorkoutSession(prev, now));
   }, [updateAndPersist]);
 
   const addExercise = useCallback(
@@ -281,17 +289,25 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
   );
 
   const startRestTimer = useCallback((seconds: number) => {
+    const now = Date.now();
     const safe = Math.max(Math.round(seconds), 1);
+    setClockMs(now);
     setRestTotalSeconds(safe);
-    setRestRemainingSeconds(safe);
+    setRestEndsAtMs(now + safe * 1000);
   }, []);
 
   const adjustRestTimer = useCallback((deltaSeconds: number) => {
-    setRestRemainingSeconds((prev) => Math.max(prev + deltaSeconds, 0));
+    const now = Date.now();
+    setClockMs(now);
+    setRestEndsAtMs((prev) => {
+      if (prev === null) return null;
+      const nextEndsAt = Math.max(prev, now) + deltaSeconds * 1000;
+      return nextEndsAt > now ? nextEndsAt : null;
+    });
   }, []);
 
   const skipRestTimer = useCallback(() => {
-    setRestRemainingSeconds(0);
+    setRestEndsAtMs(null);
   }, []);
 
   const finishWorkout = useCallback(async (): Promise<WorkoutCompletionSummary> => {
@@ -344,21 +360,23 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
       };
 
       if (submitEpoch === userEpochRef.current && activeUserIdRef.current === ownerId) {
+        setLastCompletion(summary);
         setSession(null);
-        setRestRemainingSeconds(0);
+        setRestEndsAtMs(null);
 
-        // Refresh profile & quests separately so a refresh failure never masquerades as a failed workout save
-        const [profileRes, questsRes] = await Promise.allSettled([
-          refreshProfile(),
-          refreshQuests(),
-        ]);
-        if (profileRes.status === 'rejected' || questsRes.status === 'rejected') {
-          summary.syncWarning =
-            'Workout saved! Dashboard stats or quests could not refresh right now and will sync on your next refresh.';
-        }
-
-        if (submitEpoch === userEpochRef.current && activeUserIdRef.current === ownerId) {
-          setLastCompletion(summary);
+        // refreshProfile already reloads both profile and active quests under one coordinator ticket
+        try {
+          await refreshProfile();
+        } catch {
+          const withWarning: WorkoutCompletionSummary = {
+            ...summary,
+            syncWarning:
+              'Workout saved! Dashboard stats or quests could not refresh right now and will sync on your next refresh.',
+          };
+          if (submitEpoch === userEpochRef.current && activeUserIdRef.current === ownerId) {
+            setLastCompletion(withWarning);
+          }
+          return withWarning;
         }
       }
 
@@ -382,7 +400,7 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
         setSubmitting(false);
       }
     }
-  }, [refreshProfile, refreshQuests, session]);
+  }, [refreshProfile, session]);
 
   const unlockPendingSubmission = useCallback(async (): Promise<UnlockPendingResult> => {
     const ownerId = activeUserIdRef.current;
@@ -423,7 +441,7 @@ export function WorkoutSessionProvider({ children }: { children: React.ReactNode
     const ownerId = activeUserIdRef.current;
     await clearActiveWorkoutSession(mobileStorage, ownerId);
     setSession(null);
-    setRestRemainingSeconds(0);
+    setRestEndsAtMs(null);
   }, []);
 
   const clearLastCompletion = useCallback(() => {

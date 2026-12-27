@@ -22,7 +22,7 @@ import {
 } from '@aurarank/core';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { SystemButton } from '@/src/components/SystemButton';
-import { SystemCard } from '@/src/components/SystemCard';
+import { SystemCard, SystemWindowHeader } from '@/src/components/SystemCard';
 import { SystemInput } from '@/src/components/SystemInput';
 import { RankBadge, SystemTag } from '@/src/components/SystemBadge';
 import { SystemProgressBar } from '@/src/components/SystemProgressBar';
@@ -99,6 +99,10 @@ function StrengthRankForProfile() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const profileIdRef = useRef<string | null>(profile?.id ?? null);
   const loadSeqRef = useRef(0);
+
+  useEffect(() => {
+    profileIdRef.current = profile?.id ?? null;
+  }, [profile?.id]);
 
   const loadInitialState = useCallback(async () => {
     if (!profile) return;
@@ -282,7 +286,7 @@ function StrengthRankForProfile() {
     splitSchedule.find((item) => item.day === selectedDay)?.focus ?? 'Rest';
 
   return (
-    <ScreenContainer>
+    <ScreenContainer safeTop>
       <View style={styles.topHeader}>
         <SystemButton
           label="← Back"
@@ -300,13 +304,19 @@ function StrengthRankForProfile() {
       </Text>
 
       {/* STEP 1: EXPERIENCE + BODYWEIGHT + AGE -> STARTING GENERAL RANK */}
-      <SystemCard accent="crimson">
+      <SystemCard accent="cyan">
+        <SystemWindowHeader
+          title="STRENGTH CALIBRATION"
+          tone="cyan"
+          rightSlot={
+            <RankBadge
+              tier={startingEvaluation.startingRankTier}
+              label={startingHeroRank.shortLabel}
+            />
+          }
+        />
         <View style={styles.stepHeader}>
           <Text style={styles.stepTitle}>1 · Starting Rank & Biometrics</Text>
-          <RankBadge
-            tier={startingEvaluation.startingRankTier}
-            label={startingHeroRank.shortLabel}
-          />
         </View>
 
         <Text style={styles.fieldLabel}>Gym Experience</Text>
@@ -675,28 +685,28 @@ const styles = StyleSheet.create({
   chip: {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    borderRadius: radii.md,
-    backgroundColor: colors.bgPrimary,
+    borderRadius: radii.full,
+    backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
+    borderColor: colors.borderSubtle,
   },
   chipActive: {
-    backgroundColor: colors.crimsonMuted,
-    borderColor: colors.crimsonBright,
+    backgroundColor: colors.systemBlueMuted,
+    borderColor: colors.systemBlue,
   },
-  chipText: { ...typography.caption, color: colors.textSecondary, fontWeight: '700' },
+  chipText: { ...typography.caption, color: colors.textSecondary, fontWeight: '600' },
   chipTextActive: { color: colors.textPrimary },
   miniChip: {
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: spacing.sm + 2,
     paddingVertical: 6,
-    borderRadius: radii.sm,
-    backgroundColor: colors.bgPrimary,
+    borderRadius: radii.full,
+    backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
   },
   miniChipActive: {
-    backgroundColor: colors.crimsonMuted,
-    borderColor: colors.crimsonBright,
+    backgroundColor: colors.systemBlueMuted,
+    borderColor: colors.systemBlue,
   },
   miniChipText: { ...typography.caption, color: colors.textSecondary },
   twoColRow: { flexDirection: 'row', gap: spacing.sm },
@@ -788,7 +798,7 @@ const styles = StyleSheet.create({
     borderColor: colors.borderSubtle,
   },
   heroRowSelected: {
-    borderColor: colors.crimsonBright,
+    borderColor: colors.cyan,
     backgroundColor: colors.surfaceElevated,
   },
   heroRowInfo: { flex: 1, gap: 4 },

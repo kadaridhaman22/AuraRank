@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { classifyBodyweight } from '@aurarank/core';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { SystemButton } from '@/src/components/SystemButton';
-import { SystemCard } from '@/src/components/SystemCard';
+import { SystemCard, SystemWindowHeader } from '@/src/components/SystemCard';
 import { SystemInput } from '@/src/components/SystemInput';
 import { RankBadge, SystemTag } from '@/src/components/SystemBadge';
 import {
@@ -19,6 +19,7 @@ import {
 import { updateProfileSettings } from '@/src/services/supabase/api';
 import { useAuth } from '@/src/hooks/useAuthSession';
 import { colors, spacing, typography } from '@/src/theme/tokens';
+import { confirmAction } from '@/src/utilities/confirmAction';
 import { capitalizeLabel, formatNumber } from '@/src/utilities/format';
 
 export function ProfileScreen() {
@@ -62,6 +63,10 @@ function ProfileScreenForSession() {
   const sessionUserId = sessionUser?.id ?? null;
   const sessionUserIdRef = useRef<string | null>(sessionUserId);
   const summaryReqSeqRef = useRef(0);
+
+  useEffect(() => {
+    sessionUserIdRef.current = sessionUserId;
+  }, [sessionUserId]);
 
   const reloadAccountSummary = useCallback(async () => {
     const targetUserId = sessionUserIdRef.current;
@@ -175,20 +180,15 @@ function ProfileScreenForSession() {
       void signOut();
       return;
     }
-    Alert.alert(
-      'Unlinked Device Account',
-      'Your progress is currently saved only to this device session. Link Google, GitHub, email, or a mobile number first so you do not lose your account.',
-      [
-        { text: 'Stay Signed In', style: 'cancel' },
-        {
-          text: 'Sign Out Anyway',
-          style: 'destructive',
-          onPress: () => {
-            void signOut();
-          },
-        },
-      ],
-    );
+    confirmAction({
+      title: 'Unlinked Device Account',
+      message:
+        'Your progress is currently saved only to this device session. Link Google, GitHub, email, or a mobile number first so you do not lose your account.',
+      confirmLabel: 'Sign Out Anyway',
+      cancelLabel: 'Stay Signed In',
+      destructive: true,
+      onConfirm: () => signOut(),
+    });
   };
 
   const startTrainingEdit = () => {
@@ -248,14 +248,18 @@ function ProfileScreenForSession() {
 
   return (
     <ScreenContainer>
-      <SystemCard accent="crimson">
+      <SystemCard accent="cyan">
+        <SystemWindowHeader
+          title="Account"
+          tone="cyan"
+          rightSlot={<RankBadge tier={profile.rank_tier} />}
+        />
         <View style={styles.row}>
           <View style={styles.identityCol}>
-            <Text style={styles.eyebrow}>HUNTER LICENSE</Text>
             <Text style={styles.username}>{profile.username}</Text>
             <Text style={styles.email}>{contactLabel}</Text>
           </View>
-          <RankBadge tier={profile.rank_tier} />
+          <SystemTag label={`LV. ${profile.account_level}`} tone="cyan" />
         </View>
       </SystemCard>
 
@@ -583,7 +587,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
     backgroundColor: colors.surfaceElevated,
   },
-  choiceSelected: { borderColor: colors.crimsonBright, backgroundColor: colors.crimson },
+  choiceSelected: { borderColor: colors.cyan, backgroundColor: colors.systemBlue },
   choiceText: { ...typography.caption, color: colors.textSecondary, fontWeight: '700' },
   choiceTextSelected: { color: colors.textOnAccent },
   kvRow: {

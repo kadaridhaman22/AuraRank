@@ -140,19 +140,25 @@ export function OnboardingForm() {
       }
       await refreshProfile();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to register hunter profile.');
+      const rawMessage = err instanceof Error ? err.message : '';
+      const lower = rawMessage.toLowerCase();
+      if (lower.includes('profiles_username_key') || lower.includes('duplicate key')) {
+        setError('That Hunter Username is already taken. Choose another username.');
+      } else {
+        setError(rawMessage || 'Unable to register hunter profile.');
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <ScreenContainer>
+    <ScreenContainer safeTop>
       <View style={styles.header}>
-        <SystemTag label="SYSTEM AWAKENING" tone="crimson" />
-        <Text style={styles.title}>Register Your Hunter Profile</Text>
+        <SystemTag label="Profile Setup" tone="cyan" />
+        <Text style={styles.title}>Set Up Your Profile</Text>
         <Text style={styles.subtitle}>
-          Configure your training baseline and bond with your starter companion.
+          Choose your training baseline and starter companion.
         </Text>
       </View>
 
@@ -288,7 +294,7 @@ export function OnboardingForm() {
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
       <SystemButton
-        label="Awaken Hunter Account"
+        label="Complete Setup"
         onPress={handleSubmit}
         loading={submitting}
       />
@@ -307,26 +313,26 @@ const styles = StyleSheet.create({
   chip: {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    borderRadius: radii.md,
-    backgroundColor: colors.bgPrimary,
+    borderRadius: radii.full,
+    backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
+    borderColor: colors.borderSubtle,
   },
   dayPill: {
     width: 40,
     height: 40,
-    borderRadius: radii.md,
+    borderRadius: radii.full,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.bgPrimary,
+    backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
+    borderColor: colors.borderSubtle,
   },
   chipActive: {
-    backgroundColor: colors.crimsonMuted,
-    borderColor: colors.crimsonBright,
+    backgroundColor: colors.systemBlueMuted,
+    borderColor: colors.systemBlue,
   },
-  chipText: { ...typography.caption, color: colors.textSecondary, fontWeight: '700' },
+  chipText: { ...typography.caption, color: colors.textSecondary, fontWeight: '600' },
   chipTextActive: { color: colors.textPrimary },
   characterHeading: {
     flexDirection: 'row',
@@ -348,8 +354,8 @@ const styles = StyleSheet.create({
     gap: spacing.xs + 2,
   },
   charOptionActive: {
-    borderColor: colors.crimsonBright,
-    backgroundColor: colors.crimsonMuted,
+    borderColor: colors.cyan,
+    backgroundColor: colors.systemBlueMuted,
   },
   charHeader: {
     flexDirection: 'row',

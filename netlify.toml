@@ -1,0 +1,16 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+[build]
+  publish = "apps/mobile/dist"
+  command = "pnpm --filter @aurarank/mobile exec expo export --platform web"
+
+[build.environment]
+  NODE_VERSION = "20"
+  EXPO_NO_TELEMETRY = "1"
+  EXPO_PUBLIC_SUPABASE_URL = "https://pntbiubavqidwdhtazcr.supabase.co"
+  EXPO_PUBLIC_SUPABASE_ANON_KEY = "sb_publishable_r84Urr882NvZIqiov5J2oQ_aizFyem6"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

@@ -1,5 +1,12 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { colors, radii, spacing, typography } from '@/src/theme/tokens';
 
 interface SystemProgressBarProps {
@@ -13,9 +20,26 @@ export function SystemProgressBar({
   label,
   valueText,
   progress,
-  fillColor = colors.crimson,
+  fillColor = colors.systemBlueBright,
 }: SystemProgressBarProps) {
   const clamped = Math.min(Math.max(progress, 0), 1);
+  const reducedMotion = useReducedMotion();
+  const animatedProgress = useSharedValue(reducedMotion ? clamped : 0);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      animatedProgress.value = clamped;
+      return;
+    }
+    animatedProgress.value = withTiming(clamped, {
+      duration: 380,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [animatedProgress, clamped, reducedMotion]);
+
+  const fillStyle = useAnimatedStyle(() => ({
+    width: `${Math.round(animatedProgress.value * 1000) / 10}%` as `${number}%`,
+  }));
 
   return (
     <View style={styles.container}>
@@ -26,18 +50,13 @@ export function SystemProgressBar({
         </View>
       )}
       <View style={styles.track}>
-        <View
+        <Animated.View
           style={[
             styles.fill,
-            {
-              width: `${Math.round(clamped * 100)}%`,
-              backgroundColor: fillColor,
-              shadowColor: fillColor,
-            },
+            { backgroundColor: fillColor },
+            fillStyle,
           ]}
-        >
-          <View style={styles.fillSheen} />
-        </View>
+        />
       </View>
     </View>
   );
@@ -55,35 +74,22 @@ const styles = StyleSheet.create({
   label: {
     ...typography.caption,
     color: colors.textSecondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.9,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   value: {
     ...typography.caption,
     color: colors.textPrimary,
-    fontWeight: '700',
+    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   track: {
-    height: 10,
+    height: 7,
     borderRadius: radii.full,
-    backgroundColor: '#05070B',
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     overflow: 'hidden',
   },
   fill: {
     height: '100%',
     borderRadius: radii.full,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.55,
-    shadowRadius: 6,
-    overflow: 'hidden',
-  },
-  fillSheen: {
-    height: 2,
-    width: '100%',
-    backgroundColor: 'rgba(255, 255, 255, 0.28)',
   },
 });

@@ -139,6 +139,14 @@ export async function fetchUserCharacters(userId: string): Promise<UserCharacter
   return z.array(UserCharacterSchema).parse(data ?? []);
 }
 
+export async function ensureStarterCharacters(): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.rpc('ensure_starter_characters');
+  if (error && !isMissingRpcError(error)) {
+    throw error;
+  }
+}
+
 export async function evolveCharacter(
   userCharacterId: string,
 ): Promise<EvolveCharacterResponse> {

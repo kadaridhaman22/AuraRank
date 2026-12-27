@@ -137,14 +137,25 @@ export function CharacterArtwork({
           shouldAnimate && { borderColor: auraPalette.border },
         ]}
       >
-        <Animated.View style={[styles.artworkMotionWrap, portraitAnimatedStyle]}>
-          <Image
-            source={artworkSource}
-            blurRadius={blurRadius}
-            resizeMode="cover"
-            style={styles.artworkImage}
-          />
-        </Animated.View>
+        {shouldAnimate ? (
+          <Animated.View style={[styles.artworkMotionWrap, portraitAnimatedStyle]}>
+            <Image
+              source={artworkSource}
+              blurRadius={blurRadius}
+              resizeMode="cover"
+              style={styles.artworkImage}
+            />
+          </Animated.View>
+        ) : (
+          <View style={styles.artworkMotionWrap}>
+            <Image
+              source={artworkSource}
+              blurRadius={blurRadius}
+              resizeMode="cover"
+              style={styles.artworkImage}
+            />
+          </View>
+        )}
         {shouldAnimate ? (
           <>
             <Animated.View

@@ -1,130 +1,136 @@
-import React from 'react';
-import { StyleSheet, View, type ViewProps } from 'react-native';
+import React, { useEffect } from 'react';
+import { StyleSheet, Text, View, type ViewProps } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withDelay,
+  withTiming,
+} from 'react-native-reanimated';
 import { colors, radii, spacing } from '@/src/theme/tokens';
 
+export type SystemCardAccent = 'none' | 'cyan' | 'cobalt' | 'crimson' | 'amber';
+
 interface SystemCardProps extends ViewProps {
-  accent?: 'none' | 'crimson' | 'cyan' | 'amber';
+  accent?: SystemCardAccent;
+  /** Optional stagger delay (ms) for card entrance. */
+  delayMs?: number;
 }
 
-const ACCENT_PALETTE = {
-  none: {
-    border: colors.borderSubtle,
-    corner: colors.borderStrong,
-    shadow: 'transparent',
-  },
-  crimson: {
-    border: colors.crimson,
-    corner: colors.crimsonBright,
-    shadow: colors.crimsonBright,
-  },
-  cyan: {
-    border: colors.cyan,
-    corner: colors.cyan,
-    shadow: colors.cyan,
-  },
-  amber: {
-    border: colors.amber,
-    corner: colors.amber,
-    shadow: colors.amber,
-  },
-} as const;
+const ACCENT_BORDER: Record<SystemCardAccent, string> = {
+  none: colors.borderSubtle,
+  cyan: 'rgba(90, 200, 250, 0.28)',
+  cobalt: 'rgba(10, 132, 255, 0.28)',
+  crimson: 'rgba(255, 55, 95, 0.34)',
+  amber: 'rgba(255, 159, 10, 0.32)',
+};
 
+/**
+ * Apple-style grouped dark surface card with squircle corners, subtle hairline
+ * border, and smooth spring-like entrance.
+ */
 export function SystemCard({
   accent = 'none',
+  delayMs = 0,
   style,
   children,
   ...rest
 }: SystemCardProps) {
-  const palette = ACCENT_PALETTE[accent];
+  const reducedMotion = useReducedMotion();
+  const entrance = useSharedValue(reducedMotion ? 1 : 0);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      entrance.value = 1;
+      return;
+    }
+    const timing = withTiming(1, {
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+    });
+    entrance.value = delayMs > 0 ? withDelay(delayMs, timing) : timing;
+  }, [delayMs, entrance, reducedMotion]);
+
+  const cardEntranceStyle = useAnimatedStyle(() => ({
+    opacity: entrance.value,
+    transform: [{ translateY: (1 - entrance.value) * 6 }],
+  }));
 
   return (
-    <View
+    <Animated.View
       style={[
         styles.card,
-        { borderColor: palette.border },
-        accent !== 'none' && {
-          shadowColor: palette.shadow,
-          shadowOffset: { width: 0, height: 6 },
-          shadowOpacity: 0.18,
-          shadowRadius: 14,
-          elevation: 6,
-        },
+        { borderColor: ACCENT_BORDER[accent] },
+        cardEntranceStyle,
         style,
       ]}
       {...rest}
     >
-      <View pointerEvents="none" style={styles.topSheen} />
-      <View
-        pointerEvents="none"
-        style={[styles.corner, styles.cornerTL, { borderColor: palette.corner }]}
-      />
-      <View
-        pointerEvents="none"
-        style={[styles.corner, styles.cornerTR, { borderColor: palette.corner }]}
-      />
-      <View
-        pointerEvents="none"
-        style={[styles.corner, styles.cornerBL, { borderColor: palette.corner }]}
-      />
-      <View
-        pointerEvents="none"
-        style={[styles.corner, styles.cornerBR, { borderColor: palette.corner }]}
-      />
       {children}
+    </Animated.View>
+  );
+}
+
+/**
+ * Clean iOS-style section header bar inside a card with optional right-aligned badge.
+ */
+export function SystemWindowHeader({
+  title,
+  tone = 'cyan',
+  rightSlot,
+}: {
+  title: string;
+  tone?: 'cyan' | 'amber' | 'crimson' | 'emerald';
+  rightSlot?: React.ReactNode;
+}) {
+  const accentColor = {
+    cyan: colors.textSecondary,
+    amber: colors.amber,
+    crimson: colors.crimsonBright,
+    emerald: colors.emerald,
+  }[tone];
+
+  return (
+    <View style={styles.windowHeaderWrap}>
+      <View style={styles.windowHeaderTop}>
+        <Text style={[styles.windowTitle, { color: accentColor }]} numberOfLines={1}>
+          {title}
+        </Text>
+        {rightSlot}
+      </View>
+      <View style={styles.windowRule} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    position: 'relative',
     backgroundColor: colors.surfaceCard,
     borderRadius: radii.lg,
     borderWidth: 1,
-    padding: spacing.lg,
+    padding: spacing.lg + 2,
     gap: spacing.md,
-    overflow: 'hidden',
   },
-  topSheen: {
-    position: 'absolute',
-    top: 0,
-    left: spacing.lg,
-    right: spacing.lg,
-    height: 1,
-    backgroundColor: colors.highlightTop,
+  windowHeaderWrap: {
+    gap: spacing.sm,
   },
-  corner: {
-    position: 'absolute',
-    width: 10,
-    height: 10,
-    opacity: 0.78,
+  windowHeaderTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
   },
-  cornerTL: {
-    top: 6,
-    left: 6,
-    borderTopWidth: 1.5,
-    borderLeftWidth: 1.5,
-    borderTopLeftRadius: 3,
+  windowTitle: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
   },
-  cornerTR: {
-    top: 6,
-    right: 6,
-    borderTopWidth: 1.5,
-    borderRightWidth: 1.5,
-    borderTopRightRadius: 3,
-  },
-  cornerBL: {
-    bottom: 6,
-    left: 6,
-    borderBottomWidth: 1.5,
-    borderLeftWidth: 1.5,
-    borderBottomLeftRadius: 3,
-  },
-  cornerBR: {
-    bottom: 6,
-    right: 6,
-    borderBottomWidth: 1.5,
-    borderRightWidth: 1.5,
-    borderBottomRightRadius: 3,
+  windowRule: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
+    backgroundColor: colors.borderSubtle,
   },
 });

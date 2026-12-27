@@ -1,29 +1,52 @@
-import React, { useCallback, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
+  CHARACTER_CATALOG,
   classifyBodyweight,
   evaluateStartingRank,
+  getCharacterQuestProfile,
   getHeroRankInfo,
   getLevelProgressRatio,
   getTodaySplitFocus,
+  splitQuestsByCharacter,
   xpRequiredForLevel,
+  type CharacterCatalogEntry,
   type SavedStrengthAssessment,
+  type UserCharacter,
 } from '@aurarank/core';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { SystemButton } from '@/src/components/SystemButton';
-import { SystemCard } from '@/src/components/SystemCard';
+import { SystemCard, SystemWindowHeader } from '@/src/components/SystemCard';
 import { RankBadge, SystemTag } from '@/src/components/SystemBadge';
 import { SystemProgressBar } from '@/src/components/SystemProgressBar';
+import { CharacterArtwork } from '@/src/features/characters/CharacterArtwork';
 import { loadSavedStrengthAssessment } from '@/src/features/ranking/rankingStorage';
+import { fetchCharactersCatalog, fetchUserCharacters } from '@/src/services/supabase/api';
 import { useAuth } from '@/src/hooks/useAuthSession';
 import { useWorkoutSession } from '@/src/hooks/useWorkoutSession';
-import { colors, spacing, typography } from '@/src/theme/tokens';
-import { formatDurationClock, formatNumber } from '@/src/utilities/format';
+import { colors, radii, spacing, typography } from '@/src/theme/tokens';
+import { capitalizeLabel, formatDurationClock, formatNumber } from '@/src/utilities/format';
+
+function getTimeOfDayGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
 
 export function HomeDashboardScreen() {
   const { profile } = useAuth();
   return <HomeDashboardForProfile key={profile?.id ?? 'signed-out'} />;
+}
+
+interface EquippedCompanionSnapshot {
+  catalog: CharacterCatalogEntry;
+  userChar: UserCharacter | null;
+  stageNumber: 1 | 2 | 3;
+  stageTitle: string;
+  assetKey: string;
 }
 
 function HomeDashboardForProfile() {
@@ -31,28 +54,65 @@ function HomeDashboardForProfile() {
   const { profile, activeQuests } = useAuth();
   const { session, elapsedSeconds } = useWorkoutSession();
   const [assessment, setAssessment] = useState<SavedStrengthAssessment | null>(null);
+  const [equippedCompanion, setEquippedCompanion] = useState<EquippedCompanionSnapshot | null>(
+    null,
+  );
   const profileId = profile?.id ?? null;
+  const profileIdRef = useRef<string | null>(profileId);
   const assessmentSeqRef = useRef(0);
+
+  useEffect(() => {
+    profileIdRef.current = profileId;
+  }, [profileId]);
 
   useFocusEffect(
     useCallback(() => {
       if (!profile) return;
       const targetId = profile.id;
       const seq = ++assessmentSeqRef.current;
-      void loadSavedStrengthAssessment(profile)
-        .then((loaded) => {
-          if (seq !== assessmentSeqRef.current || targetId !== profileId) return;
-          setAssessment(loaded);
-        })
-        .catch(() => {});
-    }, [profile, profileId]),
+
+      void Promise.all([
+        loadSavedStrengthAssessment(profile).catch(() => null),
+        fetchCharactersCatalog().catch(() => []),
+        fetchUserCharacters(targetId).catch(() => []),
+      ]).then(([loaded, catalog, owned]) => {
+        if (seq !== assessmentSeqRef.current || targetId !== profileIdRef.current) return;
+        setAssessment(loaded);
+
+        const activeUserChar =
+          owned.find((entry) => entry.id === profile.active_character_id) ?? owned[0] ?? null;
+        const matchedServerChar = activeUserChar
+          ? catalog.find((entry) => entry.id === activeUserChar.character_id)
+          : undefined;
+        const fallbackSlug =
+          loaded?.input.activeCharacterSlug ?? CHARACTER_CATALOG[0]!.slug;
+        const localCatalog =
+          CHARACTER_CATALOG.find(
+            (entry) => entry.slug === (matchedServerChar?.slug ?? fallbackSlug),
+          ) ?? CHARACTER_CATALOG[0]!;
+        const stageNum: 1 | 2 | 3 =
+          activeUserChar?.current_stage === 3
+            ? 3
+            : activeUserChar?.current_stage === 2
+              ? 2
+              : 1;
+        const stageMeta = localCatalog.stages[stageNum - 1] ?? localCatalog.stages[0];
+
+        setEquippedCompanion({
+          catalog: localCatalog,
+          userChar: activeUserChar,
+          stageNumber: stageNum,
+          stageTitle: stageMeta.title,
+          assetKey: stageMeta.assetKey,
+        });
+      });
+    }, [profile]),
   );
 
   if (!profile) return null;
 
   const neededXp = xpRequiredForLevel(profile.account_level);
   const progress = getLevelProgressRatio(profile.account_xp, profile.account_level);
-  const dailyQuests = activeQuests.filter((q) => q.cadence === 'daily');
 
   const startingBaseline = evaluateStartingRank({
     experienceLevel: profile.experience_level,
@@ -60,7 +120,10 @@ function HomeDashboardForProfile() {
     age: profile.age ?? 22,
   });
   const strengthRankTier = assessment?.result.calibratedRankTier ?? startingBaseline.startingRankTier;
-  const activeHeroSlugForRank = assessment?.result.closestHeroMatch.slug ?? 'kairo-vanguard';
+  const activeHeroSlugForRank =
+    equippedCompanion?.catalog.slug ??
+    assessment?.result.closestHeroMatch.slug ??
+    'kairo-vanguard';
   const heroRankBadge = getHeroRankInfo(activeHeroSlugForRank, strengthRankTier);
   const strengthRankTitle =
     assessment?.result.calibratedRankTitle ?? heroRankBadge.title;
@@ -76,25 +139,99 @@ function HomeDashboardForProfile() {
     ? `${assessment.result.closestHeroMatch.name} · Stage ${assessment.result.closestHeroMatch.matchedStage} (${assessment.result.closestHeroMatch.matchedStageTitle})`
     : 'Enter Chest & Back PRs to benchmark your strength against all 10 heroes.';
 
+  const companion = equippedCompanion;
+  const companionLevel = companion?.userChar?.char_level ?? 1;
+  const companionXp = companion?.userChar?.char_xp ?? 0;
+
+  const questProfile = getCharacterQuestProfile(activeHeroSlugForRank);
+  const splitQuests = splitQuestsByCharacter({
+    characterSlug: activeHeroSlugForRank,
+    activeQuests,
+    userCharacter: companion?.userChar ?? null,
+    availableShards: profile.training_shards,
+  });
+  const previewQuests = [
+    ...splitQuests.characterQuests.filter((q) => q.cadence === 'daily'),
+    ...splitQuests.sharedQuests.filter((q) => q.cadence === 'daily'),
+  ];
+
+  const greetingText = getTimeOfDayGreeting();
+
   return (
     <ScreenContainer>
-      <SystemCard accent="crimson">
-        <View style={styles.topRow}>
-          <View>
-            <Text style={styles.systemEyebrow}>HUNTER STATUS</Text>
-            <Text style={styles.username}>{profile.username}</Text>
+      {/* Always-visible Apple Fitness Greeting Header */}
+      <View style={styles.greetingHeader}>
+        <View style={styles.greetingRow}>
+          <View style={styles.greetingCol}>
+            <Text style={styles.greetingEyebrow}>{greetingText}</Text>
+            <Text style={styles.greetingName} numberOfLines={1}>
+              {profile.username}
+            </Text>
           </View>
           <RankBadge tier={profile.rank_tier} />
         </View>
+        <View style={styles.greetingBubble}>
+          <Ionicons name="sparkles" size={16} color={colors.gold} />
+          <Text style={styles.greetingCoachText}>{questProfile.greetingLine}</Text>
+        </View>
+      </View>
+
+      <SystemCard accent="cyan">
+        <SystemWindowHeader
+          title="Summary"
+          tone="cyan"
+          rightSlot={<SystemTag label={`Lv. ${profile.account_level}`} tone="cyan" />}
+        />
+
+        {companion ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/(tabs)/characters')}
+            style={({ pressed }) => [styles.companionSpotlight, pressed && styles.spotlightPressed]}
+          >
+            <CharacterArtwork
+              characterName={companion.catalog.name}
+              stageNumber={companion.stageNumber}
+              stageTitle={companion.stageTitle}
+              assetKey={companion.assetKey}
+              compact
+            />
+            <View style={styles.companionMeta}>
+              <View style={styles.companionHeaderRow}>
+                <SystemTag
+                  label={`+${companion.catalog.focusBonus.charXpBonusPct}% ${capitalizeLabel(
+                    companion.catalog.focusBonus.category,
+                  )} XP`}
+                  tone="cyan"
+                />
+                <Text style={styles.companionAction}>Roster ›</Text>
+              </View>
+              <Text style={styles.companionName} numberOfLines={1}>
+                {companion.catalog.name}
+              </Text>
+              <Text style={styles.companionStage} numberOfLines={1}>
+                Stage {companion.stageNumber} · {companion.stageTitle}
+              </Text>
+              <SystemProgressBar
+                label={`Companion Lv. ${companionLevel}`}
+                valueText={`${formatNumber(companionXp)} / ${formatNumber(
+                  xpRequiredForLevel(companionLevel),
+                )}`}
+                progress={getLevelProgressRatio(companionXp, companionLevel)}
+                fillColor={colors.cyan}
+              />
+            </View>
+          </Pressable>
+        ) : null}
 
         <View style={styles.statsRow}>
           <View style={styles.statBox}>
             <Text style={styles.statValue}>Lv. {profile.account_level}</Text>
-            <Text style={styles.statLabel}>Account Level</Text>
+            <Text style={styles.statLabel}>Level</Text>
           </View>
           <View style={styles.statBox}>
             <Text style={styles.statValue}>{profile.current_streak_weeks}w</Text>
-            <Text style={styles.statLabel}>Weekly Streak</Text>
+            <Text style={styles.statLabel}>Streak</Text>
           </View>
           <View style={styles.statBox}>
             <Text style={styles.statValue}>{formatNumber(profile.training_shards)}</Text>
@@ -103,20 +240,21 @@ function HomeDashboardForProfile() {
         </View>
 
         <SystemProgressBar
-          label="Rank Progression XP"
+          label="Account XP"
           valueText={`${formatNumber(profile.account_xp)} / ${formatNumber(neededXp)} XP`}
           progress={progress}
+          fillColor={colors.systemBlueBright}
         />
       </SystemCard>
 
-      <SystemCard accent="amber">
-        <View style={styles.sectionHeader}>
-          <View style={styles.strengthHead}>
-            <Text style={styles.systemEyebrow}>STRENGTH & HERO CALIBRATION</Text>
-            <Text style={styles.sectionTitle}>{strengthRankTitle}</Text>
-          </View>
-          <RankBadge tier={strengthRankTier} label={heroRankBadge.shortLabel} />
-        </View>
+      <SystemCard accent="cobalt" delayMs={35}>
+        <SystemWindowHeader
+          title="Strength Rank"
+          tone="cyan"
+          rightSlot={<RankBadge tier={strengthRankTier} label={heroRankBadge.shortLabel} />}
+        />
+
+        <Text style={styles.sectionTitle}>{strengthRankTitle}</Text>
 
         <View style={styles.strengthMetaRow}>
           <SystemTag label={weightClassLabel} tone="cyan" />
@@ -135,54 +273,84 @@ function HomeDashboardForProfile() {
           onPress={() => router.push('/ranking')}
         />
         <SystemButton
-          label="Share 9:16 Hunter Story"
+          label="Share 9:16 Instagram Story"
           variant="ghost"
           onPress={() => router.push('/share?mode=rank')}
         />
       </SystemCard>
 
-      <SystemCard>
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>
-            {session ? 'Session In Progress' : 'Ready to Train'}
-          </Text>
-          <SystemTag
-            label={session ? formatDurationClock(elapsedSeconds) : `${profile.weekly_target}d / wk goal`}
-            tone={session ? 'amber' : 'cyan'}
-          />
-        </View>
+      <SystemCard accent={session ? 'amber' : 'none'} delayMs={70}>
+        <SystemWindowHeader
+          title={session ? 'Active Workout' : 'Training'}
+          tone={session ? 'amber' : 'cyan'}
+          rightSlot={
+            <SystemTag
+              label={session ? formatDurationClock(elapsedSeconds) : `${profile.weekly_target}d / wk goal`}
+              tone={session ? 'amber' : 'cyan'}
+            />
+          }
+        />
+        <Text style={styles.sectionTitle}>
+          {session ? 'Session In Progress' : 'Ready to Train'}
+        </Text>
         <Text style={styles.muted}>
           {session
-            ? `${session.title} (${session.status.toUpperCase()}) is saved locally on your device.`
-            : 'Choose a Gym or Home routine—or log a custom session—to earn verified XP and advance your active companion.'}
+            ? `${session.title} (${capitalizeLabel(session.status)}) is saved locally on your device.`
+            : 'Choose a Gym or Home routine—or log a custom session—to earn XP and level up your companion.'}
         </Text>
         <SystemButton
-          label={session ? 'Resume Active Workout' : 'Open Workout Hub'}
+          label={session ? 'Resume Active Workout' : 'Start Workout'}
           onPress={() => router.push(session ? '/workout/active' : '/(tabs)/workout')}
         />
       </SystemCard>
 
-      <SystemCard>
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Daily Quests</Text>
-          <SystemTag label={`${dailyQuests.length} Active`} tone="amber" />
-        </View>
-        {dailyQuests.length === 0 ? (
+      <SystemCard accent="cyan" delayMs={105}>
+        <SystemWindowHeader
+          title={`${companion ? companion.catalog.name.split(',')[0] : 'Companion'} Daily Quests`}
+          tone="cyan"
+          rightSlot={<SystemTag label={`${previewQuests.length} Active`} tone="cyan" />}
+        />
+        {splitQuests.dailyTasks.slice(0, 2).map((task) => (
+          <View key={task.id} style={styles.taskRow}>
+            <View style={styles.taskDot} />
+            <View style={styles.taskCol}>
+              <Text style={styles.taskTitle}>{task.title}</Text>
+              <Text style={styles.taskSub}>{task.description}</Text>
+            </View>
+            <SystemTag label={task.targetText} tone="amber" />
+          </View>
+        ))}
+
+        {previewQuests.length === 0 ? (
           <Text style={styles.muted}>No active daily quests synced yet.</Text>
         ) : (
-          dailyQuests.map((q) => (
-            <View key={q.user_quest_id} style={styles.questItem}>
-              <SystemProgressBar
-                label={q.title}
-                valueText={`${Math.min(q.progress_value, q.target_value)} / ${q.target_value}`}
-                progress={q.progress_value / q.target_value}
-                fillColor={q.completed_at ? colors.emerald : colors.amber}
-              />
-            </View>
-          ))
+          previewQuests.map((q) => {
+            const done = Boolean(q.completed_at);
+            return (
+              <View key={q.user_quest_id} style={styles.questItem}>
+                <View style={styles.questRowHeader}>
+                  <View style={[styles.questCheck, done && styles.questCheckDone]}>
+                    <Text style={[styles.questCheckMark, done && styles.questCheckMarkDone]}>
+                      {done ? '✓' : ''}
+                    </Text>
+                  </View>
+                  <Text style={styles.questTitle} numberOfLines={1}>
+                    {q.title}
+                  </Text>
+                  <Text style={[styles.questBracketCount, done && styles.questBracketDone]}>
+                    {Math.min(q.progress_value, q.target_value)} / {q.target_value}
+                  </Text>
+                </View>
+                <SystemProgressBar
+                  progress={q.progress_value / Math.max(q.target_value, 1)}
+                  fillColor={done ? colors.emerald : colors.systemBlueBright}
+                />
+              </View>
+            );
+          })
         )}
         <SystemButton
-          label="View All Quests"
+          label="View Quests by Companion"
           variant="secondary"
           onPress={() => router.push('/(tabs)/quests')}
         />
@@ -192,36 +360,137 @@ function HomeDashboardForProfile() {
 }
 
 const styles = StyleSheet.create({
-  topRow: {
+  greetingHeader: {
+    gap: spacing.sm,
+    paddingTop: spacing.xs,
+  },
+  greetingRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
+    gap: spacing.md,
   },
-  systemEyebrow: { ...typography.label, color: colors.crimsonBright },
-  username: { ...typography.h1, color: colors.textPrimary, marginTop: 2 },
+  greetingCol: { flex: 1 },
+  greetingEyebrow: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    fontWeight: '600',
+  },
+  greetingName: {
+    ...typography.h1,
+    fontSize: 32,
+    color: colors.textPrimary,
+  },
+  greetingBubble: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.surfaceCard,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 2,
+  },
+  greetingCoachText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    flex: 1,
+    lineHeight: 18,
+  },
+  companionSpotlight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.sm + 2,
+    borderRadius: radii.md,
+    backgroundColor: colors.surfaceInput,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+  },
+  spotlightPressed: { opacity: 0.9 },
+  companionMeta: { flex: 1, gap: spacing.xs + 1 },
+  companionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  companionAction: { ...typography.caption, color: colors.systemBlueBright, fontWeight: '600' },
+  companionName: { ...typography.h3, color: colors.textPrimary },
+  companionStage: { ...typography.caption, color: colors.amber, fontWeight: '600' },
   statsRow: {
     flexDirection: 'row',
     gap: spacing.sm,
   },
   statBox: {
     flex: 1,
-    backgroundColor: colors.bgPrimary,
-    borderRadius: 10,
+    backgroundColor: colors.surfaceInput,
+    borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
     padding: spacing.md,
     gap: 2,
   },
-  statValue: { ...typography.h2, color: colors.textPrimary },
-  statLabel: { ...typography.caption, color: colors.textSecondary },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  statValue: {
+    ...typography.h2,
+    color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
   },
+  statLabel: { ...typography.caption, color: colors.textSecondary },
   sectionTitle: { ...typography.h3, color: colors.textPrimary },
-  strengthHead: { flex: 1, gap: 2 },
   strengthMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   muted: { ...typography.body, color: colors.textSecondary },
-  questItem: { paddingTop: spacing.xs },
+  taskRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.borderSubtle,
+  },
+  taskDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: colors.amber,
+  },
+  taskCol: { flex: 1, gap: 2 },
+  taskTitle: { ...typography.body, color: colors.textPrimary, fontWeight: '600' },
+  taskSub: { ...typography.caption, color: colors.textSecondary },
+  questItem: { gap: spacing.xs, paddingTop: spacing.xs },
+  questRowHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  questCheck: {
+    width: 20,
+    height: 20,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: colors.systemBlueBright,
+    backgroundColor: colors.surfaceInput,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  questCheckDone: {
+    borderColor: colors.emerald,
+    backgroundColor: colors.emeraldMuted,
+  },
+  questCheckMark: { fontSize: 11, fontWeight: '800', color: colors.systemBlueBright },
+  questCheckMarkDone: { color: colors.emerald },
+  questTitle: {
+    ...typography.body,
+    color: colors.textPrimary,
+    fontWeight: '600',
+    flex: 1,
+  },
+  questBracketCount: {
+    ...typography.caption,
+    color: colors.systemBlueBright,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  questBracketDone: { color: colors.emerald },
 });

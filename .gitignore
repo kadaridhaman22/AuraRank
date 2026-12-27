@@ -31,6 +31,9 @@ coverage/
 npm-debug.log*
 pnpm-debug.log*
 
+# Netlify
+.netlify/
+
 # OS
 .DS_Store
 Thumbs.db

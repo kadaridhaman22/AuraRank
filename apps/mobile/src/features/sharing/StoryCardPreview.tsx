@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
 import type { StoryCardModel, StoryCardTheme } from '@aurarank/core';
 import { RankBadge } from '@/src/components/SystemBadge';
 import { CharacterArtwork } from '@/src/features/characters/CharacterArtwork';
@@ -18,45 +19,42 @@ const THEME_PALETTES: Record<
   }
 > = {
   cobalt: {
-    bg: '#050A19',
-    cardBorder: '#2563EB',
-    glowPrimary: 'rgba(37, 99, 235, 0.30)',
-    glowSecondary: 'rgba(56, 189, 248, 0.22)',
-    accent: '#38BDF8',
-    accentSoft: 'rgba(56, 189, 248, 0.14)',
-    badgeBorder: '#38BDF8',
+    bg: '#060D1E',
+    cardBorder: '#0A84FF',
+    glowPrimary: 'rgba(10, 132, 255, 0.28)',
+    glowSecondary: 'rgba(90, 200, 250, 0.20)',
+    accent: '#64D2FF',
+    accentSoft: 'rgba(10, 132, 255, 0.16)',
+    badgeBorder: 'rgba(100, 210, 255, 0.55)',
   },
   crimson: {
-    bg: '#0C0714',
-    cardBorder: '#E11D48',
-    glowPrimary: 'rgba(225, 29, 72, 0.28)',
-    glowSecondary: 'rgba(59, 130, 246, 0.20)',
-    accent: '#FB7185',
-    accentSoft: 'rgba(251, 113, 133, 0.14)',
-    badgeBorder: '#FB7185',
+    bg: '#110710',
+    cardBorder: '#FF375F',
+    glowPrimary: 'rgba(255, 55, 95, 0.26)',
+    glowSecondary: 'rgba(10, 132, 255, 0.18)',
+    accent: '#FF6482',
+    accentSoft: 'rgba(255, 55, 95, 0.16)',
+    badgeBorder: 'rgba(255, 100, 130, 0.55)',
   },
   gold: {
-    bg: '#080B18',
-    cardBorder: '#F59E0B',
-    glowPrimary: 'rgba(245, 158, 11, 0.26)',
-    glowSecondary: 'rgba(37, 99, 235, 0.22)',
-    accent: '#FBBF24',
-    accentSoft: 'rgba(251, 191, 36, 0.14)',
-    badgeBorder: '#FBBF24',
+    bg: '#100C05',
+    cardBorder: '#FF9F0A',
+    glowPrimary: 'rgba(255, 214, 10, 0.24)',
+    glowSecondary: 'rgba(255, 159, 10, 0.20)',
+    accent: '#FFD60A',
+    accentSoft: 'rgba(255, 214, 10, 0.15)',
+    badgeBorder: 'rgba(255, 214, 10, 0.55)',
   },
 };
 
-export const StoryCardPreview = React.forwardRef<
-  React.ComponentRef<typeof View>,
-  { card: StoryCardModel }
->(
+export const StoryCardPreview = React.forwardRef<ViewShotRef, { card: StoryCardModel }>(
   function StoryCardPreview({ card }, ref) {
     const palette = THEME_PALETTES[card.theme];
 
     return (
-      <View
+      <ViewShot
         ref={ref}
-        collapsable={false}
+        options={{ format: 'png', quality: 1, result: 'tmpfile' }}
         style={[
           styles.posterFrame,
           { backgroundColor: palette.bg, borderColor: palette.cardBorder },
@@ -115,7 +113,10 @@ export const StoryCardPreview = React.forwardRef<
             {card.badges.map((badge) => (
               <View
                 key={badge}
-                style={[styles.chip, { borderColor: palette.badgeBorder, backgroundColor: palette.accentSoft }]}
+                style={[
+                  styles.chip,
+                  { borderColor: palette.badgeBorder, backgroundColor: palette.accentSoft },
+                ]}
               >
                 <Text numberOfLines={1} style={[styles.chipText, { color: palette.accent }]}>
                   {badge}
@@ -146,9 +147,7 @@ export const StoryCardPreview = React.forwardRef<
               <View key={row.label} style={styles.liftPill}>
                 <Text style={styles.liftName}>{row.label}</Text>
                 <Text style={styles.liftVal}>{row.value}</Text>
-                <Text style={[styles.liftTier, { color: palette.accent }]}>
-                  {row.rankTier}
-                </Text>
+                <Text style={[styles.liftTier, { color: palette.accent }]}>{row.rankTier}</Text>
               </View>
             ))}
           </View>
@@ -161,7 +160,7 @@ export const StoryCardPreview = React.forwardRef<
             {card.heroName.split(',')[0]?.toUpperCase()} · STAGE {card.stageNumber}
           </Text>
         </View>
-      </View>
+      </ViewShot>
     );
   },
 );
@@ -172,12 +171,12 @@ const styles = StyleSheet.create({
     maxWidth: 340,
     aspectRatio: 9 / 16,
     alignSelf: 'center',
-    borderRadius: radii.lg,
+    borderRadius: 24,
     borderWidth: 1.5,
     padding: spacing.md,
     justifyContent: 'space-between',
     overflow: 'hidden',
-    gap: spacing.xs,
+    gap: 4,
   },
   glowTop: {
     position: 'absolute',
@@ -203,16 +202,16 @@ const styles = StyleSheet.create({
   brandPill: {
     paddingHorizontal: spacing.sm + 2,
     paddingVertical: 4,
-    borderRadius: radii.sm,
+    borderRadius: radii.full,
     borderWidth: 1,
   },
   brandText: {
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 1.4,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.2,
   },
   portraitWrap: {
-    width: '54%',
+    width: '46%',
     alignSelf: 'center',
     borderRadius: radii.md,
     borderWidth: 1,
@@ -224,19 +223,19 @@ const styles = StyleSheet.create({
   },
   usernameLine: {
     fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.8,
+    fontWeight: '700',
+    letterSpacing: 0.4,
   },
   headline: {
-    fontSize: 17,
-    fontWeight: '900',
-    color: '#F8FAFC',
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#FFFFFF',
     textAlign: 'center',
   },
   subheadline: {
     fontSize: 11,
-    fontWeight: '600',
-    color: '#CBD5E1',
+    fontWeight: '500',
+    color: 'rgba(235, 235, 245, 0.72)',
     textAlign: 'center',
   },
   badgeRow: {
@@ -248,13 +247,13 @@ const styles = StyleSheet.create({
   chip: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: radii.sm,
+    borderRadius: radii.full,
     borderWidth: 1,
   },
   chipText: {
     fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.5,
+    fontWeight: '700',
+    letterSpacing: 0.4,
   },
   statsGrid: {
     flexDirection: 'row',
@@ -264,9 +263,9 @@ const styles = StyleSheet.create({
   statBox: {
     flexBasis: '48%',
     flexGrow: 1,
-    backgroundColor: 'rgba(10, 17, 36, 0.88)',
+    backgroundColor: 'rgba(28, 28, 30, 0.85)',
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.22)',
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     borderRadius: radii.sm,
     paddingVertical: 6,
     paddingHorizontal: 8,
@@ -274,14 +273,15 @@ const styles = StyleSheet.create({
   },
   statValue: {
     fontSize: 13,
-    fontWeight: '900',
-    color: '#F8FAFC',
+    fontWeight: '800',
+    color: '#FFFFFF',
+    fontVariant: ['tabular-nums'],
   },
   statLabel: {
     fontSize: 8,
-    fontWeight: '700',
-    color: '#94A3B8',
-    letterSpacing: 0.6,
+    fontWeight: '600',
+    color: 'rgba(235, 235, 245, 0.6)',
+    letterSpacing: 0.5,
   },
   liftList: {
     flexDirection: 'row',
@@ -293,33 +293,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(7, 13, 28, 0.92)',
+    backgroundColor: 'rgba(28, 28, 30, 0.90)',
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.2)',
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     borderRadius: radii.sm,
     paddingHorizontal: 6,
-    paddingVertical: 3,
+    paddingVertical: 2,
   },
-  liftName: { fontSize: 8, fontWeight: '800', color: '#94A3B8' },
-  liftVal: { fontSize: 9, fontWeight: '700', color: '#E2E8F0' },
-  liftTier: { fontSize: 9, fontWeight: '900' },
+  liftName: { fontSize: 8, fontWeight: '700', color: 'rgba(235, 235, 245, 0.65)' },
+  liftVal: { fontSize: 9, fontWeight: '600', color: '#FFFFFF' },
+  liftTier: { fontSize: 9, fontWeight: '800' },
   footerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingTop: 4,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(148, 163, 184, 0.16)',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(255, 255, 255, 0.14)',
   },
   footerText: {
     fontSize: 8,
-    fontWeight: '800',
-    letterSpacing: 1,
-    color: '#64748B',
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    color: 'rgba(235, 235, 245, 0.45)',
   },
   footerStage: {
     fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.7,
+    fontWeight: '700',
+    letterSpacing: 0.5,
   },
 });

@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
-import { captureRef } from 'react-native-view-shot';
+import type { ViewShotRef } from 'react-native-view-shot';
 import {
   buildStoryCardModel,
   buildStoryShareCaption,
+  buildStoryWorkoutSummaryFromRecords,
   CHARACTER_CATALOG,
   type SavedStrengthAssessment,
   type StarterCharacterSlug,
@@ -19,19 +20,21 @@ import { SystemCard } from '@/src/components/SystemCard';
 import { SystemTag } from '@/src/components/SystemBadge';
 import { loadSavedStrengthAssessment } from '@/src/features/ranking/rankingStorage';
 import { StoryCardPreview } from '@/src/features/sharing/StoryCardPreview';
+import { exportStoryImageOnWeb } from '@/src/features/sharing/storyWebExport';
 import { useAuth } from '@/src/hooks/useAuthSession';
 import { useWorkoutSession } from '@/src/hooks/useWorkoutSession';
 import {
   fetchCharactersCatalog,
   fetchRecentWorkouts,
   fetchUserCharacters,
+  fetchWorkoutSetDetails,
 } from '@/src/services/supabase/api';
 import { colors, radii, spacing, typography } from '@/src/theme/tokens';
 
 const THEMES: { key: StoryCardTheme; label: string }[] = [
-  { key: 'cobalt', label: 'Cobalt System' },
-  { key: 'crimson', label: 'Crimson Gate' },
-  { key: 'gold', label: 'Golden Sovereign' },
+  { key: 'cobalt', label: 'Apple Cobalt' },
+  { key: 'crimson', label: 'Crimson Pulse' },
+  { key: 'gold', label: 'Super Gold' },
 ];
 
 export function StoryShareScreen() {
@@ -45,7 +48,7 @@ function StoryShareForProfile() {
   const { profile } = useAuth();
   const { lastCompletion } = useWorkoutSession();
 
-  const cardRef = useRef<React.ComponentRef<typeof View>>(null);
+  const cardRef = useRef<ViewShotRef>(null);
   const [mode, setMode] = useState<StoryCardMode>(
     params.mode === 'workout' ? 'workout' : 'rank',
   );
@@ -61,7 +64,11 @@ function StoryShareForProfile() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const profileIdRef = useRef<string | null>(profile?.id ?? null);
+  const profileId = profile?.id ?? null;
+  const profileIdRef = useRef<string | null>(profileId);
+  useEffect(() => {
+    profileIdRef.current = profileId;
+  }, [profileId]);
 
   const loadShareContext = useCallback(async () => {
     if (!profile) return;
@@ -96,19 +103,17 @@ function StoryShareForProfile() {
 
     if (recentWorkouts.length > 0) {
       const w = recentWorkouts[0]!;
-      setRecentWorkoutSummary({
-        title: w.title,
-        durationSeconds: w.active_seconds ?? w.duration_seconds,
-        exerciseCount: 1,
-        completedSets: 0,
-        workingSets: 0,
-        totalVolumeKg: 0,
-        xpAwarded: w.xp_awarded,
-        accountLevel: profile.account_level,
-        rankTier: profile.rank_tier,
-        streakWeeks: profile.current_streak_weeks,
-        prsHit: 0,
-      });
+      const setDetails = await fetchWorkoutSetDetails(w.id).catch(() => []);
+      if (targetId !== profileIdRef.current) return;
+      setRecentWorkoutSummary(
+        buildStoryWorkoutSummaryFromRecords({
+          workout: w,
+          sets: setDetails.map((entry) => entry.set),
+          accountLevel: profile.account_level,
+          rankTier: profile.rank_tier,
+          streakWeeks: profile.current_streak_weeks,
+        }),
+      );
     }
   }, [profile]);
 
@@ -178,41 +183,47 @@ function StoryShareForProfile() {
 
     try {
       if (Platform.OS === 'web') {
-        await Share.share({ message: caption, title: 'AuraRank Story' }).catch(() => {});
+        const result = await exportStoryImageOnWeb(cardModel, caption);
         setStatusMessage(
-          'On mobile (iPhone/Android), this exports a crisp 9:16 PNG directly to Instagram Stories or the native Share sheet.',
+          result === 'shared_file'
+            ? '9:16 Story PNG image shared!'
+            : 'Saved 9:16 PNG image (aurarank-story.png) — open Instagram and add it to your Story.',
         );
         return;
       }
 
-      const uri = await captureRef(cardRef, {
-        format: 'png',
-        quality: 1,
-      });
+      // Wait one paint frame to ensure ViewShot layout & images are settled
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+      const viewShot = cardRef.current;
+      if (!viewShot || typeof viewShot.capture !== 'function') {
+        throw new Error('Story card preview is still loading. Please try again.');
+      }
+
+      const uri = await viewShot.capture();
+      if (!uri) {
+        throw new Error('Could not render Story PNG image.');
+      }
 
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
         await Sharing.shareAsync(uri, {
           mimeType: 'image/png',
           UTI: 'public.png',
-          dialogTitle: 'Share AuraRank Story to Instagram',
+          dialogTitle: 'Add to Instagram Story',
         });
-        setStatusMessage('Share sheet opened — select Instagram Stories or Save Image.');
+        setStatusMessage('Story PNG ready — select Instagram Stories or Save Image.');
         return;
       }
 
-      await Share.share({ message: caption, url: uri });
-      setStatusMessage('Story shared!');
-    } catch {
-      // Fallback cleanly to text share if view-shot is unavailable on a given runtime
-      try {
-        await Share.share({ message: caption });
-        setStatusMessage('Shared summary text cleanly.');
-      } catch (fallbackErr) {
-        setErrorMessage(
-          fallbackErr instanceof Error ? fallbackErr.message : 'Unable to share story card.',
-        );
-      }
+      await Share.share({ url: uri, title: 'AuraRank 9:16 Story' });
+      setStatusMessage('Story image shared!');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Unable to export Story PNG image right now. Please try again.',
+      );
     } finally {
       setSharing(false);
     }
@@ -228,7 +239,7 @@ function StoryShareForProfile() {
   };
 
   return (
-    <ScreenContainer>
+    <ScreenContainer safeTop>
       <View style={styles.topHeader}>
         <SystemButton
           label="← Back"
@@ -236,25 +247,24 @@ function StoryShareForProfile() {
           onPress={() => router.back()}
           style={styles.backBtn}
         />
-        <SystemTag label="9:16 STORY CARD" tone="amber" />
+        <SystemTag label="9:16 Story Card" tone="amber" />
       </View>
 
       <Text style={styles.title}>Instagram Story Studio</Text>
       <Text style={styles.subtitle}>
-        Preview your 9:16 AuraRank poster and send it straight to Instagram Stories from your
-        device share sheet.
+        Exports a crisp 9:16 PNG poster image for Instagram Stories—never plain text.
       </Text>
 
       <StoryCardPreview ref={cardRef} card={cardModel} />
 
       <SystemButton
-        label="Share 9:16 Story Card"
+        label="Add to Instagram Story (PNG Image)"
         onPress={handleShareImage}
         loading={sharing}
       />
       <SystemButton
-        label="Share Text Caption"
-        variant="secondary"
+        label="Share Text Caption Only"
+        variant="ghost"
         onPress={handleShareCaption}
       />
 
@@ -305,7 +315,7 @@ function StoryShareForProfile() {
           })}
         </View>
 
-        <Text style={styles.sectionLabel}>Featured Hero</Text>
+        <Text style={styles.sectionLabel}>Featured Companion</Text>
         <View style={styles.chipRow}>
           {CHARACTER_CATALOG.map((hero) => {
             const active = heroSlug === hero.slug;
@@ -323,7 +333,7 @@ function StoryShareForProfile() {
           })}
         </View>
 
-        <Text style={styles.sectionLabel}>Hero Stage Shown</Text>
+        <Text style={styles.sectionLabel}>Companion Stage Shown</Text>
         <View style={styles.chipRow}>
           {([1, 2, 3] as const).map((st) => {
             const active = stageNumber === st;
@@ -367,21 +377,21 @@ const styles = StyleSheet.create({
   title: { ...typography.h1, color: colors.textPrimary },
   subtitle: { ...typography.body, color: colors.textSecondary },
   sectionLabel: { ...typography.label, color: colors.textSecondary },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs + 2 },
   chip: {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    borderRadius: radii.md,
-    backgroundColor: colors.bgPrimary,
+    borderRadius: radii.full,
+    backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
+    borderColor: colors.borderSubtle,
   },
   chipActive: {
-    backgroundColor: colors.crimsonMuted,
-    borderColor: colors.crimsonBright,
+    backgroundColor: colors.systemBlueMuted,
+    borderColor: colors.systemBlue,
   },
   chipDisabled: { opacity: 0.45 },
-  chipText: { ...typography.caption, color: colors.textSecondary, fontWeight: '700' },
+  chipText: { ...typography.caption, color: colors.textSecondary, fontWeight: '600' },
   chipTextActive: { color: colors.textPrimary },
   notice: { ...typography.caption, color: colors.emerald, textAlign: 'center', lineHeight: 18 },
   error: { ...typography.caption, color: colors.crimsonBright, textAlign: 'center' },

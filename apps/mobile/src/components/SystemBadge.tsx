@@ -9,16 +9,15 @@ export function RankBadge({ tier, label }: { tier: RankTier; label?: string }) {
     <View
       style={[
         styles.badge,
-        styles.rankGlow,
         {
           backgroundColor: palette.bg,
           borderColor: palette.border,
-          shadowColor: palette.border,
         },
       ]}
     >
-      <Text style={[styles.sigil, { color: palette.text }]}>◆</Text>
-      <Text style={[styles.text, { color: palette.text }]}>{label ?? `${tier}-RANK`}</Text>
+      <Text numberOfLines={1} style={[styles.text, { color: palette.text }]}>
+        {label ?? `${tier}-Rank`}
+      </Text>
     </View>
   );
 }
@@ -31,19 +30,18 @@ export function SystemTag({
   tone?: 'neutral' | 'crimson' | 'amber' | 'emerald' | 'cyan';
 }) {
   const toneMap = {
-    neutral: { bg: colors.surfaceElevated, border: colors.borderStrong, text: colors.textSecondary },
-    crimson: { bg: colors.crimsonMuted, border: colors.crimson, text: colors.crimsonBright },
-    amber: { bg: colors.amberMuted, border: colors.amber, text: colors.amber },
-    emerald: { bg: colors.emeraldMuted, border: colors.emerald, text: colors.emerald },
-    cyan: { bg: colors.cyanMuted, border: colors.cyan, text: colors.cyan },
+    neutral: { bg: colors.surfaceElevated, border: colors.borderSubtle, text: colors.textSecondary },
+    crimson: { bg: colors.crimsonMuted, border: 'rgba(255, 55, 95, 0.35)', text: colors.crimsonBright },
+    amber: { bg: colors.amberMuted, border: 'rgba(255, 159, 10, 0.35)', text: colors.amber },
+    emerald: { bg: colors.emeraldMuted, border: 'rgba(48, 209, 88, 0.35)', text: colors.emerald },
+    cyan: { bg: colors.cyanMuted, border: 'rgba(90, 200, 250, 0.32)', text: colors.cyanBright },
   }[tone];
 
   return (
     <View style={[styles.badge, { backgroundColor: toneMap.bg, borderColor: toneMap.border }]}>
-      {tone !== 'neutral' ? (
-        <View style={[styles.dot, { backgroundColor: toneMap.text }]} />
-      ) : null}
-      <Text style={[styles.text, { color: toneMap.text }]}>{label}</Text>
+      <Text numberOfLines={1} style={[styles.text, { color: toneMap.text }]}>
+        {label}
+      </Text>
     </View>
   );
 }
@@ -52,32 +50,15 @@ const styles = StyleSheet.create({
   badge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: spacing.sm + 2,
+    paddingHorizontal: spacing.sm + 3,
     paddingVertical: spacing.xs + 1,
-    borderRadius: radii.sm,
+    borderRadius: radii.full,
     borderWidth: 1,
     alignSelf: 'flex-start',
   },
-  rankGlow: {
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  sigil: {
-    fontSize: 9,
-    lineHeight: 12,
-  },
-  dot: {
-    width: 5,
-    height: 5,
-    borderRadius: radii.full,
-  },
   text: {
     fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
+    fontWeight: '600',
+    letterSpacing: 0.2,
   },
 });

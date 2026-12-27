@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SystemTag } from '@/src/components/SystemBadge';
 import { SystemButton } from '@/src/components/SystemButton';
+import { SystemCard } from '@/src/components/SystemCard';
 import { SystemInput } from '@/src/components/SystemInput';
-import { AuthPosterBackdrop, animeBlue } from '@/src/features/auth/AuthPosterBackdrop';
+import { AuthPosterBackdrop } from '@/src/features/auth/AuthPosterBackdrop';
 import {
   sendEmailOtp,
   sendPhoneOtp,
@@ -15,7 +17,7 @@ import {
   verifyPhoneOtp,
 } from '@/src/features/auth/authService';
 import { useAuth } from '@/src/hooks/useAuthSession';
-import { radii, spacing, typography } from '@/src/theme/tokens';
+import { colors, radii, spacing, typography } from '@/src/theme/tokens';
 
 type SignInMethod = 'phone' | 'email';
 type EmailSubMode = 'password' | 'forgot_otp' | 'forgot_reset';
@@ -23,13 +25,14 @@ type PhoneSubMode = 'otp' | 'otp_verify' | 'otp_password' | 'password';
 
 export default function SignInScreen() {
   const { setPendingPasswordSetup, signOut } = useAuth();
-  const [method, setMethod] = useState<SignInMethod>('phone');
+  const [method, setMethod] = useState<SignInMethod>('email');
 
   // Phone state (default +91, editable)
   const [phoneSubMode, setPhoneSubMode] = useState<PhoneSubMode>('otp');
   const [phone, setPhone] = useState('+91');
   const [phoneOtpSentTo, setPhoneOtpSentTo] = useState<string | null>(null);
   const [phoneOtpCode, setPhoneOtpCode] = useState('');
+  const [phoneResendCooldown, setPhoneResendCooldown] = useState(0);
   const [phonePassword, setPhonePassword] = useState('');
   const [phoneConfirmPassword, setPhoneConfirmPassword] = useState('');
 
@@ -39,6 +42,7 @@ export default function SignInScreen() {
   const [password, setPassword] = useState('');
   const [emailOtpSentTo, setEmailOtpSentTo] = useState<string | null>(null);
   const [emailOtpCode, setEmailOtpCode] = useState('');
+  const [emailResendCooldown, setEmailResendCooldown] = useState(0);
   const [newEmailPassword, setNewEmailPassword] = useState('');
   const [confirmEmailPassword, setConfirmEmailPassword] = useState('');
 
@@ -54,13 +58,28 @@ export default function SignInScreen() {
     };
   }, [setPendingPasswordSetup]);
 
+  useEffect(() => {
+    if (emailResendCooldown <= 0) return;
+    const t = setTimeout(() => setEmailResendCooldown((c) => Math.max(c - 1, 0)), 1000);
+    return () => clearTimeout(t);
+  }, [emailResendCooldown]);
+
+  useEffect(() => {
+    if (phoneResendCooldown <= 0) return;
+    const t = setTimeout(() => setPhoneResendCooldown((c) => Math.max(c - 1, 0)), 1000);
+    return () => clearTimeout(t);
+  }, [phoneResendCooldown]);
+
   const handleGoogleSignIn = async () => {
     setError(null);
     setNotice(null);
     setPendingPasswordSetup(false);
     setBusyAction('google');
     try {
-      await signInWithGooglePKCE();
+      const result = await signInWithGooglePKCE();
+      if (!result && Platform.OS !== 'web') {
+        setNotice('Google sign-in was cancelled.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google sign-in failed.');
     } finally {
@@ -70,6 +89,7 @@ export default function SignInScreen() {
 
   // --- Phone OTP & Password Handlers ---
   const handleSendPhoneOtp = async () => {
+    if (phoneResendCooldown > 0) return;
     setError(null);
     setNotice(null);
     setBusyAction('phone');
@@ -78,6 +98,7 @@ export default function SignInScreen() {
       setPhoneOtpSentTo(normalized);
       setPhoneOtpCode('');
       setPhoneSubMode('otp_verify');
+      setPhoneResendCooldown(6);
       setNotice(`SMS verification code sent to ${normalized}.`);
     } catch (err) {
       // Never advance to code entry when sending failed
@@ -167,17 +188,21 @@ export default function SignInScreen() {
   };
 
   const handleSendForgotEmailOtp = async () => {
+    if (emailResendCooldown > 0) return;
     setError(null);
     setNotice(null);
     setBusyAction('email');
     try {
-      const { email: normalized } = await sendEmailOtp(email, { shouldCreateUser: false });
+      const { email: normalized } = await sendEmailOtp(email, { shouldCreateUser: true });
       setEmailOtpSentTo(normalized);
       setEmailOtpCode('');
-      setNotice(`Login verification code sent to ${normalized}.`);
+      setEmailResendCooldown(6);
+      setNotice(
+        `OTP / sign-in email sent to ${normalized}. Enter the 6-digit OTP below (or tap the link in your inbox).`,
+      );
     } catch (err) {
       setEmailOtpSentTo(null);
-      setError(err instanceof Error ? err.message : 'Unable to send email code.');
+      setError(err instanceof Error ? err.message : 'Unable to send sign-in email.');
     } finally {
       setBusyAction(null);
     }
@@ -245,52 +270,41 @@ export default function SignInScreen() {
 
   return (
     <AuthPosterBackdrop>
-      {/* Anime System Header */}
       <View style={styles.hero}>
-        <View style={styles.systemPill}>
-          <Text style={styles.systemPillText}>SYSTEM GATE · SEASON 01</Text>
-        </View>
-        <Text style={styles.title}>Enter the Gate</Text>
+        <SystemTag label="AuraRank" tone="cyan" />
+        <Text style={styles.title}>Sign in</Text>
         <Text style={styles.subtitle}>
-          Sign in with Google, Mobile Number, or Email. Hunter Username is your in-app display name
-          only.
+          Track workouts, level up companions, and climb your strength rank.
         </Text>
       </View>
 
       {/* Primary OAuth Card */}
-      <View style={styles.cardAccent}>
-        <View style={styles.cardHeaderRow}>
-          <Text style={styles.cardTitle}>Hunter Gateway</Text>
-          <View style={styles.blueBadge}>
-            <Text style={styles.blueBadgeText}>PKCE SECURE</Text>
-          </View>
-        </View>
+      <SystemCard accent="cyan">
         <SystemButton
           label="Continue with Google"
           onPress={handleGoogleSignIn}
           loading={busyAction === 'google'}
           disabled={isBusy && busyAction !== 'google'}
-          style={styles.primaryBlueBtn}
         />
-      </View>
+      </SystemCard>
 
       {/* Phone & Email Sign-In Card */}
-      <View style={styles.card}>
+      <SystemCard>
         <View style={styles.modeRow}>
-          <Pressable
-            onPress={() => switchMethod('phone')}
-            style={[styles.modeChip, method === 'phone' && styles.modeChipActive]}
-          >
-            <Text style={[styles.modeText, method === 'phone' && styles.modeTextActive]}>
-              Mobile Number
-            </Text>
-          </Pressable>
           <Pressable
             onPress={() => switchMethod('email')}
             style={[styles.modeChip, method === 'email' && styles.modeChipActive]}
           >
             <Text style={[styles.modeText, method === 'email' && styles.modeTextActive]}>
               Email
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => switchMethod('phone')}
+            style={[styles.modeChip, method === 'phone' && styles.modeChipActive]}
+          >
+            <Text style={[styles.modeText, method === 'phone' && styles.modeTextActive]}>
+              Mobile Number
             </Text>
           </Pressable>
         </View>
@@ -310,7 +324,6 @@ export default function SignInScreen() {
                   onChangeText={setPhonePassword}
                   secureTextEntry
                   placeholder="Min 6 characters"
-                  style={styles.blueInput}
                 />
                 <SystemInput
                   label="Confirm Password"
@@ -318,14 +331,12 @@ export default function SignInScreen() {
                   onChangeText={setPhoneConfirmPassword}
                   secureTextEntry
                   placeholder="Re-enter password"
-                  style={styles.blueInput}
                 />
                 <SystemButton
                   label="Save Password & Enter"
                   onPress={handleSavePhonePassword}
                   loading={busyAction === 'phone'}
                   disabled={isBusy && busyAction !== 'phone'}
-                  style={styles.primaryBlueBtn}
                 />
                 <SystemButton
                   label="Skip for Now"
@@ -352,21 +363,23 @@ export default function SignInScreen() {
                   onChangeText={setPhoneOtpCode}
                   keyboardType="number-pad"
                   placeholder="123456"
-                  style={styles.blueInput}
                 />
                 <SystemButton
                   label="Verify Code"
                   onPress={handleVerifyPhoneOtp}
                   loading={busyAction === 'phone'}
                   disabled={isBusy && busyAction !== 'phone'}
-                  style={styles.primaryBlueBtn}
                 />
                 <View style={styles.inlineActions}>
                   <SystemButton
-                    label="Resend Code"
+                    label={
+                      phoneResendCooldown > 0
+                        ? `Resend (${phoneResendCooldown}s)`
+                        : 'Resend Code'
+                    }
                     variant="secondary"
                     onPress={handleSendPhoneOtp}
-                    disabled={isBusy}
+                    disabled={isBusy || phoneResendCooldown > 0}
                     style={styles.inlineBtn}
                   />
                   <SystemButton
@@ -387,7 +400,6 @@ export default function SignInScreen() {
                   keyboardType="phone-pad"
                   autoCapitalize="none"
                   placeholder="+919876543210"
-                  style={styles.blueInput}
                 />
                 <SystemInput
                   label="Password"
@@ -395,14 +407,12 @@ export default function SignInScreen() {
                   onChangeText={setPhonePassword}
                   secureTextEntry
                   placeholder="••••••••"
-                  style={styles.blueInput}
                 />
                 <SystemButton
                   label="Sign In with Phone & Password"
                   onPress={handlePhonePasswordSignIn}
                   loading={busyAction === 'phone'}
                   disabled={isBusy && busyAction !== 'phone'}
-                  style={styles.primaryBlueBtn}
                 />
                 <SystemButton
                   label="Sign in with SMS OTP instead"
@@ -423,17 +433,19 @@ export default function SignInScreen() {
                   keyboardType="phone-pad"
                   autoCapitalize="none"
                   placeholder="+919876543210"
-                  style={styles.blueInput}
                 />
                 <SystemButton
-                  label="Send SMS OTP"
+                  label={
+                    phoneResendCooldown > 0
+                      ? `Wait ${phoneResendCooldown}s`
+                      : 'Send SMS OTP'
+                  }
                   onPress={handleSendPhoneOtp}
                   loading={busyAction === 'phone'}
-                  disabled={isBusy && busyAction !== 'phone'}
-                  style={styles.primaryBlueBtn}
+                  disabled={(isBusy && busyAction !== 'phone') || phoneResendCooldown > 0}
                 />
                 <SystemButton
-                  label="Already set a phone password? Sign in"
+                  label="Sign in with password"
                   variant="ghost"
                   onPress={() => resetPhoneFlow('password')}
                   disabled={isBusy}
@@ -455,7 +467,6 @@ export default function SignInScreen() {
                   onChangeText={setNewEmailPassword}
                   secureTextEntry
                   placeholder="Min 6 characters"
-                  style={styles.blueInput}
                 />
                 <SystemInput
                   label="Confirm Password"
@@ -463,14 +474,12 @@ export default function SignInScreen() {
                   onChangeText={setConfirmEmailPassword}
                   secureTextEntry
                   placeholder="Re-enter password"
-                  style={styles.blueInput}
                 />
                 <SystemButton
                   label="Save Password & Enter"
                   onPress={handleSaveNewEmailPassword}
                   loading={busyAction === 'email'}
                   disabled={isBusy && busyAction !== 'email'}
-                  style={styles.primaryBlueBtn}
                 />
                 <SystemButton
                   label="Continue Without Changing Password"
@@ -481,9 +490,10 @@ export default function SignInScreen() {
               </>
             ) : emailSubMode === 'forgot_otp' ? (
               <>
-                <Text style={styles.stepTitle}>Sign In with Email Code</Text>
+                <Text style={styles.stepTitle}>Sign In via Email Link or Code</Text>
                 <Text style={styles.stepHint}>
-                  Enter your registered email to receive a one-time login code.
+                  Enter your email to receive a one-tap sign-in link in your inbox (or a 6-digit
+                  code if enabled).
                 </Text>
                 <SystemInput
                   label="Email"
@@ -498,39 +508,43 @@ export default function SignInScreen() {
                   autoCapitalize="none"
                   keyboardType="email-address"
                   placeholder="hunter@example.com"
-                  style={styles.blueInput}
                 />
                 {emailOtpSentTo ? (
                   <>
                     <SystemInput
-                      label="Email Verification Code"
+                      label="6-Digit OTP Code"
                       value={emailOtpCode}
                       onChangeText={setEmailOtpCode}
                       keyboardType="number-pad"
                       placeholder="123456"
-                      style={styles.blueInput}
                     />
                     <SystemButton
-                      label="Verify Email Code"
+                      label="Verify OTP & Sign In / Reset Password"
                       onPress={handleVerifyForgotEmailOtp}
                       loading={busyAction === 'email'}
-                      disabled={isBusy && busyAction !== 'email'}
-                      style={styles.primaryBlueBtn}
+                      disabled={(isBusy && busyAction !== 'email') || emailOtpCode.trim().length < 6}
                     />
                     <SystemButton
-                      label="Resend Code"
+                      label={
+                        emailResendCooldown > 0
+                          ? `Resend OTP (${emailResendCooldown}s)`
+                          : 'Resend OTP / Email'
+                      }
                       variant="secondary"
                       onPress={handleSendForgotEmailOtp}
-                      disabled={isBusy}
+                      disabled={isBusy || emailResendCooldown > 0}
                     />
                   </>
                 ) : (
                   <SystemButton
-                    label="Send Email Code"
+                    label={
+                      emailResendCooldown > 0
+                        ? `Wait ${emailResendCooldown}s before resending`
+                        : 'Send Sign-In Email'
+                    }
                     onPress={handleSendForgotEmailOtp}
                     loading={busyAction === 'email'}
-                    disabled={isBusy && busyAction !== 'email'}
-                    style={styles.primaryBlueBtn}
+                    disabled={(isBusy && busyAction !== 'email') || emailResendCooldown > 0}
                   />
                 )}
                 <SystemButton
@@ -555,7 +569,6 @@ export default function SignInScreen() {
                   autoCapitalize="none"
                   keyboardType="email-address"
                   placeholder="hunter@example.com"
-                  style={styles.blueInput}
                 />
                 <SystemInput
                   label="Password"
@@ -563,17 +576,15 @@ export default function SignInScreen() {
                   onChangeText={setPassword}
                   secureTextEntry
                   placeholder="••••••••"
-                  style={styles.blueInput}
                 />
                 <SystemButton
                   label="Sign In with Email"
                   onPress={handleEmailPasswordSignIn}
                   loading={busyAction === 'email'}
                   disabled={isBusy && busyAction !== 'email'}
-                  style={styles.primaryBlueBtn}
                 />
                 <SystemButton
-                  label="Forgot password? Sign in with email code"
+                  label="Forgot password? Use email code"
                   variant="ghost"
                   onPress={() => {
                     setEmailSubMode('forgot_otp');
@@ -591,12 +602,12 @@ export default function SignInScreen() {
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
         {notice ? <Text style={styles.notice}>{notice}</Text> : null}
-      </View>
+      </SystemCard>
 
       <View style={styles.footer}>
-        <Text style={styles.footerText}>New hunter?</Text>
+        <Text style={styles.footerText}>New to AuraRank?</Text>
         <Link href="/(auth)/sign-up" style={styles.link}>
-          Verify email & create account
+          Create an account
         </Link>
       </View>
     </AuthPosterBackdrop>
@@ -608,72 +619,14 @@ const styles = StyleSheet.create({
     paddingTop: spacing.lg,
     gap: spacing.sm,
   },
-  systemPill: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: spacing.sm + 4,
-    paddingVertical: spacing.xs,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: animeBlue.cyan,
-    backgroundColor: animeBlue.cyanMuted,
-  },
-  systemPillText: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1.1,
-    color: animeBlue.cyan,
-  },
   title: {
     ...typography.h1,
     fontSize: 32,
-    color: animeBlue.textPrimary,
+    color: colors.textPrimary,
   },
   subtitle: {
     ...typography.body,
-    color: animeBlue.textSecondary,
-  },
-  cardAccent: {
-    backgroundColor: animeBlue.cardElevated,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: animeBlue.borderGlow,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
-  card: {
-    backgroundColor: animeBlue.cardBg,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: animeBlue.borderSubtle,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  cardTitle: {
-    ...typography.h3,
-    color: animeBlue.textPrimary,
-  },
-  blueBadge: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: animeBlue.primaryBorder,
-    backgroundColor: animeBlue.cobaltMuted,
-  },
-  blueBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.9,
-    color: animeBlue.textSecondary,
-  },
-  primaryBlueBtn: {
-    backgroundColor: animeBlue.primary,
-    borderColor: animeBlue.primaryBorder,
+    color: colors.textSecondary,
   },
   modeRow: {
     flexDirection: 'row',
@@ -684,38 +637,33 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm + 2,
     borderRadius: radii.md,
     borderWidth: 1,
-    borderColor: animeBlue.borderSubtle,
-    backgroundColor: animeBlue.inputBg,
+    borderColor: colors.borderSubtle,
+    backgroundColor: colors.surfaceInput,
     alignItems: 'center',
   },
   modeChipActive: {
-    backgroundColor: animeBlue.cobaltMuted,
-    borderColor: animeBlue.borderGlow,
+    backgroundColor: colors.systemBlueMuted,
+    borderColor: colors.cyan,
   },
   modeText: {
     ...typography.caption,
-    color: animeBlue.textSecondary,
+    color: colors.textSecondary,
     fontWeight: '700',
   },
   modeTextActive: {
-    color: animeBlue.textPrimary,
+    color: colors.textPrimary,
   },
   formGap: {
     gap: spacing.md,
   },
   stepTitle: {
     ...typography.h3,
-    color: animeBlue.textPrimary,
+    color: colors.textPrimary,
   },
   stepHint: {
     ...typography.caption,
-    color: animeBlue.textSecondary,
+    color: colors.textSecondary,
     lineHeight: 18,
-  },
-  blueInput: {
-    backgroundColor: animeBlue.inputBg,
-    borderColor: animeBlue.borderSubtle,
-    color: animeBlue.textPrimary,
   },
   inlineActions: {
     flexDirection: 'row',
@@ -726,12 +674,12 @@ const styles = StyleSheet.create({
   },
   error: {
     ...typography.caption,
-    color: animeBlue.danger,
+    color: colors.crimsonBright,
     lineHeight: 18,
   },
   notice: {
     ...typography.caption,
-    color: animeBlue.emerald,
+    color: colors.emerald,
     lineHeight: 18,
   },
   footer: {
@@ -742,11 +690,11 @@ const styles = StyleSheet.create({
   },
   footerText: {
     ...typography.body,
-    color: animeBlue.textSecondary,
+    color: colors.textSecondary,
   },
   link: {
     ...typography.body,
-    color: animeBlue.cyan,
+    color: colors.cyanBright,
     fontWeight: '700',
   },
 });

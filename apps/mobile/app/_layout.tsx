@@ -2,16 +2,22 @@ import { useFonts } from 'expo-font';
 import { DarkTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
+import * as WebBrowser from 'expo-web-browser';
 import React, { useEffect } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import 'react-native-reanimated';
+import { parseOAuthCallbackParams } from '@aurarank/core';
 
+import { LevelUpCelebrationModal } from '@/src/components/LevelUpCelebrationModal';
 import { SystemButton } from '@/src/components/SystemButton';
 import { SystemCard } from '@/src/components/SystemCard';
 import { ConfigErrorScreen } from '@/src/features/auth/ConfigErrorScreen';
 import { AuthProvider, useAuth } from '@/src/hooks/useAuthSession';
+import { CelebrationProvider } from '@/src/hooks/useCelebration';
 import { WorkoutSessionProvider } from '@/src/hooks/useWorkoutSession';
 import { colors, spacing, typography } from '@/src/theme/tokens';
+
+WebBrowser.maybeCompleteAuthSession();
 
 export { ErrorBoundary } from 'expo-router';
 
@@ -25,12 +31,12 @@ const AuraRankNavTheme = {
   ...DarkTheme,
   colors: {
     ...DarkTheme.colors,
-    primary: colors.crimson,
+    primary: colors.cyan,
     background: colors.bgPrimary,
     card: colors.bgSecondary,
     text: colors.textPrimary,
     border: colors.borderSubtle,
-    notification: colors.crimsonBright,
+    notification: colors.cyanBright,
   },
 };
 
@@ -56,11 +62,14 @@ export default function RootLayout() {
   return (
     <ThemeProvider value={AuraRankNavTheme}>
       <StatusBar style="light" />
-      <AuthProvider>
-        <WorkoutSessionProvider>
-          <AuthGate />
-        </WorkoutSessionProvider>
-      </AuthProvider>
+      <CelebrationProvider>
+        <AuthProvider>
+          <WorkoutSessionProvider>
+            <AuthGate />
+            <LevelUpCelebrationModal />
+          </WorkoutSessionProvider>
+        </AuthProvider>
+      </CelebrationProvider>
     </ThemeProvider>
   );
 }
@@ -86,11 +95,28 @@ function AuthGate() {
     const topSegment = segments[0];
     const inAuthGroup = topSegment === '(auth)';
     const inOnboardingGroup = topSegment === '(onboarding)';
+    const inAuthCallback = topSegment === 'auth-callback';
+
+    // Handle OAuth / Magic Link callback params (?code=... / #access_token=... / ?token_hash=... / ?error=...)
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && !inAuthCallback) {
+      const webOAuth = parseOAuthCallbackParams(window.location.href);
+      if (webOAuth.code || webOAuth.error || (webOAuth.accessToken && webOAuth.refreshToken) || webOAuth.tokenHash) {
+        router.replace(
+          `/auth-callback${window.location.search}${window.location.hash}` as never,
+        );
+        return;
+      }
+    }
 
     if (!session) {
-      if (!inAuthGroup) {
+      if (!inAuthGroup && !inAuthCallback) {
         router.replace('/(auth)/sign-in');
       }
+      return;
+    }
+
+    // Let /auth-callback finish exchanging any pending code or showing an OAuth error card.
+    if (inAuthCallback) {
       return;
     }
 
@@ -145,6 +171,7 @@ function AuthGate() {
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bgPrimary } }}>
       <Stack.Screen name="(auth)" />
+      <Stack.Screen name="auth-callback" />
       <Stack.Screen name="(onboarding)" />
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="ranking" />

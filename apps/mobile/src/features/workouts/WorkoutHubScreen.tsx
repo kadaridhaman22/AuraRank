@@ -1,14 +1,24 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { ALREADY_SAVED_NOTICE, type WorkoutSession, type WorkoutTemplate } from '@aurarank/core';
+import {
+  ALREADY_SAVED_NOTICE,
+  buildSplitExerciseSeeds,
+  getTodaySplitFocus,
+  GYM_SPLIT_PRESETS,
+  type SavedStrengthAssessment,
+  type WorkoutSession,
+  type WorkoutTemplate,
+} from '@aurarank/core';
 import { ScreenContainer } from '@/src/components/ScreenContainer';
 import { SystemButton } from '@/src/components/SystemButton';
-import { SystemCard } from '@/src/components/SystemCard';
+import { SystemCard, SystemWindowHeader } from '@/src/components/SystemCard';
 import { SystemTag } from '@/src/components/SystemBadge';
+import { loadSavedStrengthAssessment } from '@/src/features/ranking/rankingStorage';
 import { PendingSyncBanner } from '@/src/features/workouts/PendingSyncBanner';
 import {
   deleteCustomWorkoutTemplate,
+  fetchExercises,
   fetchRecentWorkouts,
   fetchWorkoutTemplateExercises,
   fetchWorkoutTemplates,
@@ -16,6 +26,7 @@ import {
 import { useAuth } from '@/src/hooks/useAuthSession';
 import { useWorkoutSession } from '@/src/hooks/useWorkoutSession';
 import { colors, radii, spacing, typography } from '@/src/theme/tokens';
+import { confirmAction } from '@/src/utilities/confirmAction';
 import { capitalizeLabel, formatDurationClock } from '@/src/utilities/format';
 
 type TemplateFilter = 'all' | 'gym' | 'home' | 'custom';
@@ -36,9 +47,11 @@ export function WorkoutHubScreen() {
 
   const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
   const [history, setHistory] = useState<WorkoutSession[]>([]);
+  const [assessment, setAssessment] = useState<SavedStrengthAssessment | null>(null);
   const [filter, setFilter] = useState<TemplateFilter>('all');
   const [loading, setLoading] = useState(true);
   const [startingId, setStartingId] = useState<string | null>(null);
+  const [startingSplit, setStartingSplit] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -49,18 +62,19 @@ export function WorkoutHubScreen() {
   const profileId = profile?.id ?? null;
   const profileIdRef = React.useRef<string | null>(profileId);
 
-  // Clear profile-scoped state during render when the profile changes (no effect needed)
   const [trackedProfileId, setTrackedProfileId] = useState(profileId);
   if (trackedProfileId !== profileId) {
     setTrackedProfileId(profileId);
     setTemplates([]);
     setHistory([]);
+    setAssessment(null);
     setError(null);
     setActionError(null);
     setRetryError(null);
     setUnlockNotice(null);
     setUnlocking(false);
     setStartingId(null);
+    setStartingSplit(false);
     setDeletingId(null);
   }
 
@@ -70,7 +84,7 @@ export function WorkoutHubScreen() {
   }, [profileId]);
 
   const loadData = useCallback(async () => {
-    if (!profileId) {
+    if (!profileId || !profile) {
       setLoading(false);
       return;
     }
@@ -79,13 +93,15 @@ export function WorkoutHubScreen() {
     setLoading(true);
     setError(null);
     try {
-      const [tpls, recent] = await Promise.all([
+      const [tpls, recent, savedRank] = await Promise.all([
         fetchWorkoutTemplates(),
         fetchRecentWorkouts(targetId, 5),
+        loadSavedStrengthAssessment(profile).catch(() => null),
       ]);
       if (reqSeq !== loadSeqRef.current || targetId !== profileIdRef.current) return;
       setTemplates(tpls);
       setHistory(recent);
+      setAssessment(savedRank);
     } catch (err) {
       if (reqSeq !== loadSeqRef.current || targetId !== profileIdRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load workouts.');
@@ -94,9 +110,8 @@ export function WorkoutHubScreen() {
         setLoading(false);
       }
     }
-  }, [profileId]);
+  }, [profile, profileId]);
 
-  // useFocusEffect loads on mount, on focus, and whenever loadData changes (profile switch)
   useFocusEffect(
     useCallback(() => {
       void loadData();
@@ -112,28 +127,37 @@ export function WorkoutHubScreen() {
     });
   }, [filter, templates]);
 
+  const splitSchedule = assessment?.input.splitSchedule ?? GYM_SPLIT_PRESETS.ppl.schedule;
+  const todaySplit = getTodaySplitFocus(splitSchedule);
+
   const confirmAndRun = (action: () => Promise<void>) => {
+    const runSafely = async (replaceExisting: boolean) => {
+      setActionError(null);
+      try {
+        if (replaceExisting) {
+          await cancelWorkout();
+        }
+        await action();
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Unable to start workout.');
+      }
+    };
+
     if (!session) {
-      void action();
+      void runSafely(false);
       return;
     }
     const hasUnsynced = Boolean(session.pendingSubmission);
-    Alert.alert(
-      'Active Workout Exists',
-      hasUnsynced
+    confirmAction({
+      title: 'Active Workout Exists',
+      message: hasUnsynced
         ? `"${session.title}" has not synced yet. Replacing it will permanently discard its sets.`
         : `You already have "${session.title}" in progress. Replace it with a new session?`,
-      [
-        { text: 'Keep Current', style: 'cancel' },
-        {
-          text: 'Replace',
-          style: 'destructive',
-          onPress: () => {
-            void cancelWorkout().then(action);
-          },
-        },
-      ],
-    );
+      confirmLabel: 'Replace',
+      cancelLabel: 'Keep Current',
+      destructive: true,
+      onConfirm: () => runSafely(true),
+    });
   };
 
   const handleStartBlank = () => {
@@ -143,10 +167,31 @@ export function WorkoutHubScreen() {
     });
   };
 
+  const handleStartSplitWorkout = () => {
+    confirmAndRun(async () => {
+      setStartingSplit(true);
+      setActionError(null);
+      try {
+        const allExercises = await fetchExercises();
+        const seeds = buildSplitExerciseSeeds(todaySplit.focus, allExercises, 5);
+        await startTemplateWorkout({
+          templateId: null,
+          title: `${todaySplit.focus} Split Workout`,
+          exercises: seeds,
+        });
+        router.push('/workout/active');
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Unable to launch split workout.');
+      } finally {
+        setStartingSplit(false);
+      }
+    });
+  };
+
   const handleStartTemplate = (tpl: WorkoutTemplate) => {
     confirmAndRun(async () => {
       setStartingId(tpl.id);
-      setError(null);
+      setActionError(null);
       try {
         const items = await fetchWorkoutTemplateExercises(tpl.id);
         await startTemplateWorkout({
@@ -162,7 +207,7 @@ export function WorkoutHubScreen() {
         });
         router.push('/workout/active');
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load template exercises.');
+        setActionError(err instanceof Error ? err.message : 'Failed to load template exercises.');
       } finally {
         setStartingId(null);
       }
@@ -215,20 +260,14 @@ export function WorkoutHubScreen() {
   };
 
   const confirmDeleteTemplate = (tpl: WorkoutTemplate) => {
-    Alert.alert(
-      'Delete Routine?',
-      `"${tpl.title}" will be removed. Your past workouts stay in history.`,
-      [
-        { text: 'Keep', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void handleDeleteTemplate(tpl);
-          },
-        },
-      ],
-    );
+    confirmAction({
+      title: 'Delete Routine?',
+      message: `"${tpl.title}" will be removed. Your past workouts stay in history.`,
+      confirmLabel: 'Delete',
+      cancelLabel: 'Keep',
+      destructive: true,
+      onConfirm: () => handleDeleteTemplate(tpl),
+    });
   };
 
   return (
@@ -246,22 +285,72 @@ export function WorkoutHubScreen() {
       {session ? (
         <SystemCard accent="amber">
           <View style={styles.row}>
-            <SystemTag label={`SESSION ${session.status.toUpperCase()}`} tone="amber" />
+            <SystemTag label={`Session ${capitalizeLabel(session.status)}`} tone="amber" />
             <Text style={styles.clock}>{formatDurationClock(elapsedSeconds)}</Text>
           </View>
           <Text style={styles.tplTitle}>{session.title}</Text>
           <Text style={styles.body}>
-            Unfinished session preserved on-device. Resume anytime without losing sets.
+            Active workout timer & sets saved on-device. Resume anytime without losing progress.
           </Text>
           <SystemButton
-            label="Resume Workout"
+            label="Resume Workout & Timer"
             onPress={() => router.push('/workout/active')}
           />
         </SystemCard>
       ) : null}
 
-      <SystemCard accent="crimson">
-        <SystemTag label="WORKOUT ENGINE" tone="crimson" />
+      {/* Today's Gym Split & Instant Timer Launch */}
+      <SystemCard accent="cobalt">
+        <SystemWindowHeader
+          title="Today's Gym Split"
+          tone="cyan"
+          rightSlot={<SystemTag label={`${todaySplit.day.toUpperCase()} · ${todaySplit.focus}`} tone="amber" />}
+        />
+        <View style={styles.splitStrip}>
+          {splitSchedule.map((item) => {
+            const isToday = item.day === todaySplit.day;
+            return (
+              <View
+                key={item.day}
+                style={[styles.splitDayPill, isToday && styles.splitDayPillActive]}
+              >
+                <Text style={[styles.splitDayCode, isToday && styles.splitDayCodeActive]}>
+                  {item.day.toUpperCase()}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.splitDayFocus, isToday && styles.splitDayFocusActive]}
+                >
+                  {item.focus}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+        <View style={styles.ctaRow}>
+          <View style={styles.ctaCol}>
+            <SystemButton
+              label={
+                todaySplit.focus === 'Rest'
+                  ? 'Start Active Recovery'
+                  : `Start ${todaySplit.focus} Split`
+              }
+              loading={startingSplit}
+              onPress={handleStartSplitWorkout}
+            />
+          </View>
+          <View style={styles.ctaCol}>
+            <SystemButton
+              label="Edit Split"
+              variant="secondary"
+              onPress={() => router.push('/ranking')}
+            />
+          </View>
+        </View>
+      </SystemCard>
+
+      <SystemCard accent="cyan">
+        <SystemWindowHeader title="Workouts" tone="cyan" />
         <Text style={styles.title}>Start Training</Text>
         <Text style={styles.body}>
           Launch a beginner Gym or Home program, build a reusable custom routine, or start
@@ -307,13 +396,13 @@ export function WorkoutHubScreen() {
       </View>
 
       {actionError ? (
-        <SystemCard>
+        <SystemCard accent="crimson">
           <Text style={styles.error}>{actionError}</Text>
         </SystemCard>
       ) : null}
 
       {loading ? (
-        <ActivityIndicator color={colors.crimsonBright} style={styles.loader} />
+        <ActivityIndicator color={colors.systemBlueBright} style={styles.loader} />
       ) : error ? (
         <SystemCard>
           <Text style={styles.error}>{error}</Text>
@@ -419,9 +508,45 @@ const styles = StyleSheet.create({
   tplTitle: { ...typography.h3, color: colors.textPrimary, flex: 1 },
   body: { ...typography.body, color: colors.textSecondary },
   meta: { ...typography.caption, color: colors.textSecondary },
-  viewLink: { ...typography.caption, color: colors.cyan, fontWeight: '700' },
-  clock: { ...typography.h3, color: colors.amber },
+  viewLink: { ...typography.caption, color: colors.systemBlueBright, fontWeight: '600' },
+  clock: { ...typography.h3, color: colors.amber, fontVariant: ['tabular-nums'] },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
+  splitStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+  },
+  splitDayPill: {
+    width: '23%',
+    minWidth: 70,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs + 2,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surfaceInput,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    gap: 2,
+  },
+  splitDayPillActive: {
+    backgroundColor: colors.systemBlueMuted,
+    borderColor: colors.systemBlue,
+  },
+  splitDayCode: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.textMuted,
+  },
+  splitDayCodeActive: {
+    color: colors.cyanBright,
+  },
+  splitDayFocus: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+  splitDayFocusActive: {
+    color: colors.textPrimary,
+  },
   metaRow: { flexDirection: 'row', gap: spacing.sm },
   ctaRow: { flexDirection: 'row', gap: spacing.sm },
   ctaCol: { flex: 1 },
@@ -430,16 +555,16 @@ const styles = StyleSheet.create({
   filterChip: {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs + 3,
-    borderRadius: radii.md,
+    borderRadius: radii.full,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surfaceCard,
+    borderColor: colors.borderSubtle,
+    backgroundColor: colors.surfaceElevated,
   },
   filterChipActive: {
-    backgroundColor: colors.crimsonMuted,
-    borderColor: colors.crimsonBright,
+    backgroundColor: colors.systemBlueMuted,
+    borderColor: colors.systemBlue,
   },
-  filterText: { ...typography.caption, color: colors.textSecondary, fontWeight: '700' },
+  filterText: { ...typography.caption, color: colors.textSecondary, fontWeight: '600' },
   filterTextActive: { color: colors.textPrimary },
   historySection: { gap: spacing.md, paddingTop: spacing.sm },
   sectionHeading: { ...typography.label, color: colors.textSecondary },

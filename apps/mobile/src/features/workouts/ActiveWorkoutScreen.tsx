@@ -1,24 +1,31 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ALREADY_SAVED_NOTICE, canEditSession, type ActiveSetEntry } from '@aurarank/core';
+import {
+  ALREADY_SAVED_NOTICE,
+  canEditSession,
+  getSessionTotals,
+  type ActiveSetEntry,
+} from '@aurarank/core';
+import { AuraRankBackdrop } from '@/src/components/AuraRankBackdrop';
+import { NumericDraftInput } from '@/src/components/NumericDraftInput';
 import { SystemButton } from '@/src/components/SystemButton';
 import { SystemCard } from '@/src/components/SystemCard';
 import { SystemTag } from '@/src/components/SystemBadge';
+import { SystemProgressBar } from '@/src/components/SystemProgressBar';
 import { ExercisePickerModal } from '@/src/features/workouts/ExercisePickerModal';
 import { PendingSyncBanner } from '@/src/features/workouts/PendingSyncBanner';
 import { useWorkoutSession } from '@/src/hooks/useWorkoutSession';
 import { colors, radii, spacing, typography } from '@/src/theme/tokens';
-import { capitalizeLabel, formatDurationClock } from '@/src/utilities/format';
+import { confirmAction } from '@/src/utilities/confirmAction';
+import { capitalizeLabel, formatDurationClock, formatNumber } from '@/src/utilities/format';
 
 export function ActiveWorkoutScreen() {
   const router = useRouter();
@@ -26,6 +33,7 @@ export function ActiveWorkoutScreen() {
     session,
     elapsedSeconds,
     restRemainingSeconds,
+    restTotalSeconds,
     pauseWorkout,
     resumeWorkout,
     addExercise,
@@ -47,6 +55,13 @@ export function ActiveWorkoutScreen() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [unlockNotice, setUnlockNotice] = useState<string | null>(null);
+  const [setTimer, setSetTimer] = useState<{
+    blockId: string;
+    setId: string;
+    remaining: number;
+    running: boolean;
+    restSeconds: number;
+  } | null>(null);
 
   // Reset per-session UI state during render when the session changes (no effect needed)
   const activeSessionKey = session?.idempotencyKey ?? null;
@@ -57,13 +72,52 @@ export function ActiveWorkoutScreen() {
     setUnlockNotice(null);
     setFinishing(false);
     setPickerVisible(false);
+    setSetTimer(null);
   }
 
+  const setTimerRunning = Boolean(setTimer?.running);
+  useEffect(() => {
+    if (!setTimerRunning) return;
+    const interval = setInterval(() => {
+      setSetTimer((prev) => {
+        if (!prev || !prev.running) return prev;
+        if (prev.remaining <= 1) {
+          return { ...prev, remaining: 0, running: false };
+        }
+        return { ...prev, remaining: prev.remaining - 1 };
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [setTimerRunning]);
+
+  useEffect(() => {
+    if (!setTimer || setTimer.running || setTimer.remaining !== 0) return;
+    updateSet(setTimer.blockId, setTimer.setId, { completed: true });
+    startRestTimer(setTimer.restSeconds);
+    const clearId = setTimeout(() => setSetTimer(null), 0);
+    return () => clearTimeout(clearId);
+  }, [setTimer, startRestTimer, updateSet]);
+
   if (!session) {
+    if (finishing || submitting) {
+      return (
+        <SafeAreaView style={styles.root}>
+          <AuraRankBackdrop variant="app" />
+          <View style={styles.emptyCenter}>
+            <SystemCard accent="cyan" style={styles.emptyCard}>
+              <Text style={styles.title}>Finalizing Session</Text>
+              <Text style={styles.muted}>Syncing your completed workout and progression...</Text>
+            </SystemCard>
+          </View>
+        </SafeAreaView>
+      );
+    }
+
     return (
       <SafeAreaView style={styles.root}>
+        <AuraRankBackdrop variant="app" />
         <View style={styles.emptyCenter}>
-          <SystemCard>
+          <SystemCard style={styles.emptyCard}>
             <Text style={styles.title}>No Active Session</Text>
             <Text style={styles.muted}>
               Start a blank workout or template from the Workout tab.
@@ -80,6 +134,11 @@ export function ActiveWorkoutScreen() {
 
   // Sets and exercises are frozen while a finished workout waits to sync
   const locked = !canEditSession(session);
+  const totals = getSessionTotals(session);
+  const restProgress =
+    restRemainingSeconds > 0
+      ? restRemainingSeconds / Math.max(restTotalSeconds, restRemainingSeconds, 1)
+      : 0;
 
   const handleToggleComplete = (
     blockId: string,
@@ -126,26 +185,24 @@ export function ActiveWorkoutScreen() {
 
   const handleCancel = () => {
     const hasUnsynced = Boolean(session.pendingSubmission);
-    Alert.alert(
-      'Cancel Workout?',
-      hasUnsynced
+    confirmAction({
+      title: 'Cancel Workout?',
+      message: hasUnsynced
         ? 'This workout has not synced yet. Discarding it permanently deletes its sets and no XP will be awarded.'
         : 'All sets in this active session will be discarded and no XP will be awarded.',
-      [
-        { text: 'Keep Training', style: 'cancel' },
-        {
-          text: 'Discard Workout',
-          style: 'destructive',
-          onPress: () => {
-            void cancelWorkout().then(() => router.replace('/(tabs)/workout'));
-          },
-        },
-      ],
-    );
+      confirmLabel: 'Discard Workout',
+      cancelLabel: 'Keep Training',
+      destructive: true,
+      onConfirm: async () => {
+        await cancelWorkout();
+        router.replace('/(tabs)/workout');
+      },
+    });
   };
 
   return (
     <SafeAreaView style={styles.root}>
+      <AuraRankBackdrop variant="app" />
       {/* Top Session Controls */}
       <View style={styles.topBar}>
         <View style={styles.topTitleGroup}>
@@ -177,24 +234,45 @@ export function ActiveWorkoutScreen() {
         </View>
       </View>
 
+      {/* Live Session HUD Strip */}
+      <View style={styles.hudStrip}>
+        <View style={styles.hudStat}>
+          <Text style={styles.hudVal}>{session.exercises.length}</Text>
+          <Text style={styles.hudLbl}>Exercises</Text>
+        </View>
+        <View style={styles.hudDivider} />
+        <View style={styles.hudStat}>
+          <Text style={styles.hudVal}>{totals.completedSets}</Text>
+          <Text style={styles.hudLbl}>Sets Done</Text>
+        </View>
+        <View style={styles.hudDivider} />
+        <View style={styles.hudStat}>
+          <Text style={styles.hudVal}>{formatNumber(totals.totalVolumeKg)} kg</Text>
+          <Text style={styles.hudLbl}>Volume</Text>
+        </View>
+      </View>
+
       {/* Rest Timer Banner */}
       {restRemainingSeconds > 0 ? (
         <View style={styles.restBar}>
-          <View>
-            <Text style={styles.restLabel}>REST TIMER</Text>
-            <Text style={styles.restClock}>{formatDurationClock(restRemainingSeconds)}</Text>
+          <View style={styles.restTopRow}>
+            <View>
+              <Text style={styles.restLabel}>REST TIMER</Text>
+              <Text style={styles.restClock}>{formatDurationClock(restRemainingSeconds)}</Text>
+            </View>
+            <View style={styles.restControls}>
+              <Pressable style={styles.restBtn} onPress={() => adjustRestTimer(-15)}>
+                <Text style={styles.restBtnText}>-15s</Text>
+              </Pressable>
+              <Pressable style={styles.restBtn} onPress={() => adjustRestTimer(15)}>
+                <Text style={styles.restBtnText}>+15s</Text>
+              </Pressable>
+              <Pressable style={[styles.restBtn, styles.skipBtn]} onPress={skipRestTimer}>
+                <Text style={styles.restBtnText}>Skip</Text>
+              </Pressable>
+            </View>
           </View>
-          <View style={styles.restControls}>
-            <Pressable style={styles.restBtn} onPress={() => adjustRestTimer(-15)}>
-              <Text style={styles.restBtnText}>-15s</Text>
-            </Pressable>
-            <Pressable style={styles.restBtn} onPress={() => adjustRestTimer(15)}>
-              <Text style={styles.restBtnText}>+15s</Text>
-            </Pressable>
-            <Pressable style={[styles.restBtn, styles.skipBtn]} onPress={skipRestTimer}>
-              <Text style={styles.restBtnText}>Skip</Text>
-            </Pressable>
-          </View>
+          <SystemProgressBar progress={restProgress} fillColor={colors.amber} />
         </View>
       ) : null}
 
@@ -213,6 +291,7 @@ export function ActiveWorkoutScreen() {
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
         {session.exercises.length === 0 ? (
           <SystemCard>
@@ -250,7 +329,7 @@ export function ActiveWorkoutScreen() {
                   {blockTimed ? 'Sec' : isBodyweight ? 'Add kg' : 'kg'}
                 </Text>
                 <Text style={[styles.colHeader, styles.colInput]}>
-                  {blockTimed ? 'Mode' : 'Reps'}
+                  {blockTimed ? 'Set Timer' : 'Reps'}
                 </Text>
                 <Text style={[styles.colHeader, styles.colAction]}>Done</Text>
               </View>
@@ -259,6 +338,11 @@ export function ActiveWorkoutScreen() {
                 const isTimed =
                   block.exercise.category === 'cardio' ||
                   (setItem.durationSeconds !== null && setItem.reps === null);
+                const isActiveSetTimer =
+                  setTimer?.blockId === block.id && setTimer?.setId === setItem.id;
+                const displaySec = isActiveSetTimer
+                  ? setTimer.remaining
+                  : (setItem.durationSeconds ?? 45);
 
                 return (
                 <View
@@ -278,32 +362,38 @@ export function ActiveWorkoutScreen() {
                   </Pressable>
 
                   {isTimed ? (
-                    <TextInput
-                      editable={!locked}
+                    <NumericDraftInput
+                      editable={!locked && !(isActiveSetTimer && setTimer.running)}
                       style={styles.numInput}
-                      keyboardType="number-pad"
-                      value={setItem.durationSeconds !== null ? String(setItem.durationSeconds) : ''}
-                      onChangeText={(txt) => {
-                        const val = parseInt(txt, 10);
+                      value={setItem.durationSeconds ?? 45}
+                      min={1}
+                      max={14400}
+                      fallbackValue={45}
+                      onCommit={(durationSeconds) => {
                         updateSet(block.id, setItem.id, {
-                          durationSeconds: Number.isNaN(val) ? null : Math.min(Math.max(val, 1), 14400),
+                          durationSeconds,
                         });
+                        if (isActiveSetTimer) {
+                          setSetTimer(null);
+                        }
                       }}
                       placeholder="45"
                       placeholderTextColor={colors.textMuted}
                     />
                   ) : (
-                    <TextInput
+                    <NumericDraftInput
                       editable={!locked}
                       style={styles.numInput}
-                      keyboardType="decimal-pad"
-                      value={String(setItem.weightKg)}
-                      onChangeText={(txt) => {
-                        const parsed = txt.trim() === '' ? 0 : Number(txt);
+                      allowDecimal
+                      value={setItem.weightKg}
+                      min={0}
+                      max={600}
+                      fallbackValue={0}
+                      onCommit={(weightKg) =>
                         updateSet(block.id, setItem.id, {
-                          weightKg: Number.isNaN(parsed) ? 0 : Math.min(Math.max(parsed, 0), 600),
-                        });
-                      }}
+                          weightKg,
+                        })
+                      }
                       placeholder="0"
                       placeholderTextColor={colors.textMuted}
                     />
@@ -312,27 +402,52 @@ export function ActiveWorkoutScreen() {
                   {isTimed ? (
                     <Pressable
                       disabled={locked}
-                      style={styles.timedPill}
-                      onPress={() =>
-                        updateSet(block.id, setItem.id, {
-                          reps: setItem.reps === null ? 10 : null,
-                        })
-                      }
+                      style={[
+                        styles.timedPill,
+                        isActiveSetTimer && setTimer.running && styles.timedPillRunning,
+                      ]}
+                      onPress={() => {
+                        if (isActiveSetTimer) {
+                          setSetTimer((prev) =>
+                            prev ? { ...prev, running: !prev.running } : null,
+                          );
+                        } else {
+                          setSetTimer({
+                            blockId: block.id,
+                            setId: setItem.id,
+                            remaining: setItem.durationSeconds ?? 45,
+                            running: true,
+                            restSeconds: block.restSeconds,
+                          });
+                        }
+                      }}
                     >
-                      <Text style={styles.timedPillText}>Timed</Text>
+                      <Text
+                        style={[
+                          styles.timedPillText,
+                          isActiveSetTimer && setTimer.running && styles.timedPillTextRunning,
+                        ]}
+                      >
+                        {isActiveSetTimer && setTimer.running
+                          ? `⏸ ${formatDurationClock(displaySec)}`
+                          : isActiveSetTimer
+                            ? `▶ ${formatDurationClock(displaySec)}`
+                            : `▶ ${formatDurationClock(displaySec)}`}
+                      </Text>
                     </Pressable>
                   ) : (
-                    <TextInput
+                    <NumericDraftInput
                       editable={!locked}
                       style={styles.numInput}
-                      keyboardType="number-pad"
-                      value={setItem.reps !== null ? String(setItem.reps) : ''}
-                      onChangeText={(txt) => {
-                        const val = parseInt(txt, 10);
+                      value={setItem.reps ?? 10}
+                      min={1}
+                      max={500}
+                      fallbackValue={10}
+                      onCommit={(reps) =>
                         updateSet(block.id, setItem.id, {
-                          reps: Number.isNaN(val) ? null : Math.min(Math.max(val, 1), 500),
-                        });
-                      }}
+                          reps,
+                        })
+                      }
                       placeholder="10"
                       placeholderTextColor={colors.textMuted}
                     />
@@ -387,8 +502,14 @@ export function ActiveWorkoutScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bgPrimary },
-  emptyCenter: { flex: 1, justifyContent: 'center', padding: spacing.lg },
+  root: { flex: 1, backgroundColor: colors.bgPrimary, overflow: 'hidden' },
+  emptyCenter: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: spacing.lg,
+  },
+  emptyCard: { width: '100%', maxWidth: 460 },
   topBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -396,28 +517,69 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     backgroundColor: colors.bgSecondary,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.borderSubtle,
     gap: spacing.sm,
   },
   topTitleGroup: { flex: 1, gap: 4 },
   sessionTitle: { ...typography.h3, color: colors.textPrimary },
   timerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  timerText: { ...typography.body, color: colors.cyan, fontWeight: '700' },
+  timerText: {
+    ...typography.body,
+    color: colors.systemBlueBright,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
   topActions: { flexDirection: 'row', gap: spacing.xs + 2 },
   smallBtn: { minHeight: 40, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
-  restBar: {
+  hudStrip: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    backgroundColor: colors.surfaceInput,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.borderSubtle,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  hudStat: { flex: 1, alignItems: 'center', gap: 1 },
+  hudVal: {
+    ...typography.h3,
+    color: colors.textPrimary,
+    fontSize: 15,
+    fontVariant: ['tabular-nums'],
+  },
+  hudLbl: {
+    ...typography.caption,
+    color: colors.textMuted,
+    fontSize: 10,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    fontWeight: '700',
+  },
+  hudDivider: {
+    width: 1,
+    height: 22,
+    backgroundColor: colors.borderSubtle,
+  },
+  restBar: {
     backgroundColor: colors.surfaceElevated,
     borderBottomWidth: 1,
     borderBottomColor: colors.amber,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
+    gap: spacing.xs + 2,
+  },
+  restTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   restLabel: { ...typography.label, color: colors.amber },
-  restClock: { ...typography.h2, color: colors.textPrimary },
+  restClock: {
+    ...typography.h2,
+    color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
   restControls: { flexDirection: 'row', gap: spacing.xs + 2 },
   restBtn: {
     paddingHorizontal: spacing.sm + 4,
@@ -429,8 +591,21 @@ const styles = StyleSheet.create({
   },
   skipBtn: { borderColor: colors.crimson },
   restBtnText: { ...typography.caption, color: colors.textPrimary, fontWeight: '700' },
-  bannerWrap: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
-  scrollContent: { padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl },
+  bannerWrap: {
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+  },
+  scrollContent: {
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+    padding: spacing.lg,
+    gap: spacing.md,
+    paddingBottom: spacing.xxl,
+  },
   title: { ...typography.h2, color: colors.textPrimary },
   muted: { ...typography.body, color: colors.textSecondary },
   mutedSmall: { ...typography.caption, color: colors.textSecondary },
@@ -478,13 +653,25 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 38,
     borderRadius: radii.sm,
-    backgroundColor: colors.bgPrimary,
+    backgroundColor: colors.systemBlueMuted,
     borderWidth: 1,
-    borderColor: colors.borderSubtle,
+    borderColor: colors.systemBlue,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  timedPillText: { ...typography.caption, color: colors.textSecondary, fontWeight: '700' },
+  timedPillRunning: {
+    backgroundColor: colors.amberMuted,
+    borderColor: colors.amber,
+  },
+  timedPillText: {
+    ...typography.caption,
+    color: colors.systemBlueBright,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  timedPillTextRunning: {
+    color: colors.amber,
+  },
   setActions: { width: 72, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   checkBtn: {
     width: 38,

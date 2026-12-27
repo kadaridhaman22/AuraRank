@@ -256,8 +256,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceCard,
   },
   chipActive: {
-    backgroundColor: colors.crimsonMuted,
-    borderColor: colors.crimsonBright,
+    backgroundColor: colors.systemBlueMuted,
+    borderColor: colors.cyan,
   },
   chipText: { ...typography.caption, color: colors.textSecondary, fontWeight: '700' },
   chipTextActive: { color: colors.textPrimary },

@@ -14,6 +14,8 @@ import {
 } from '@aurarank/core';
 import { supabase, supabaseConfigError } from '@/src/services/supabase/client';
 import { fetchOwnProfile, syncActiveQuests } from '@/src/services/supabase/api';
+import { useCelebration } from '@/src/hooks/useCelebration';
+import { withTimeout } from '@/src/utilities/asyncTimeout';
 
 interface AuthContextValue {
   session: Session | null;
@@ -63,6 +65,7 @@ function isAuthSessionError(err: unknown): boolean {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const { triggerLevelUp } = useCelebration();
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<UserFitnessProfile | null>(null);
   const [activeQuests, setActiveQuests] = useState<ActiveQuestItem[]>([]);
@@ -73,6 +76,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const mountedRef = useRef(true);
   const coordinatorRef = useRef(new AccountSessionCoordinator());
+  const prevProfileRef = useRef<UserFitnessProfile | null>(null);
 
   const loadProfileAndQuests = useCallback(async (userId: string) => {
     const coordinator = coordinatorRef.current;
@@ -81,14 +85,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfileError(null);
 
     try {
-      const ownProfile = await fetchOwnProfile(userId);
+      const ownProfile = await withTimeout(
+        fetchOwnProfile(userId),
+        'Loading your hunter profile timed out. Check your connection and retry.',
+        15000,
+      );
       if (!mountedRef.current || !coordinator.isProfileTicketCurrent(ticket)) {
         return;
       }
+
+      const prev = prevProfileRef.current;
+      if (
+        prev &&
+        ownProfile &&
+        prev.id === ownProfile.id &&
+        ownProfile.account_level > prev.account_level
+      ) {
+        triggerLevelUp({
+          kind: 'account',
+          username: ownProfile.username,
+          previousLevel: prev.account_level,
+          newLevel: ownProfile.account_level,
+          previousRank: prev.rank_tier,
+          newRank: ownProfile.rank_tier,
+        });
+      }
+      prevProfileRef.current = ownProfile;
       setProfile(ownProfile);
 
       if (ownProfile) {
-        const quests = await syncActiveQuests();
+        const quests = await withTimeout(
+          syncActiveQuests(),
+          'Syncing quests timed out. Check your connection and retry.',
+          15000,
+        );
         if (
           !mountedRef.current ||
           !coordinator.isProfileTicketCurrent(ticket) ||
@@ -130,7 +160,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfileLoading(false);
       }
     }
-  }, []);
+  }, [triggerLevelUp]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -148,6 +178,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (userChanged) {
         setProfile(null);
+        prevProfileRef.current = null;
         setActiveQuests([]);
         setProfileError(null);
         if (!nextUserId) {
@@ -163,15 +194,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    supabase.auth.getSession().then(async ({ data }) => {
-      // Never let a slower initial getSession overwrite a newer onAuthStateChange transition
-      if (!coordinator.hasSeenAuthEvent()) {
-        await applySessionSnapshot(data.session, false);
-      }
-      if (mountedRef.current) {
-        setInitializing(false);
-      }
-    });
+    withTimeout(
+      supabase.auth.getSession(),
+      'Session initialization timed out.',
+      10000,
+    )
+      .then(async ({ data }) => {
+        // Never let a slower initial getSession overwrite a newer onAuthStateChange transition
+        if (!coordinator.hasSeenAuthEvent()) {
+          await applySessionSnapshot(data.session, false);
+        }
+      })
+      .catch((err) => {
+        if (__DEV__) {
+          console.warn('[AuraRank Auth] initial getSession error:', err);
+        }
+      })
+      .finally(() => {
+        if (mountedRef.current) {
+          setInitializing(false);
+        }
+      });
 
     const { data: subscription } = supabase.auth.onAuthStateChange(
       async (event, nextSession) => {
@@ -225,6 +268,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     coordinatorRef.current.signOut();
     setPendingPasswordSetup(false);
     setProfile(null);
+    prevProfileRef.current = null;
     setActiveQuests([]);
     setProfileError(null);
     setProfileLoading(false);

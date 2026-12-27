@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -13,13 +13,28 @@ interface SystemInputProps extends TextInputProps {
   error?: string | null;
 }
 
-export function SystemInput({ label, error, style, ...rest }: SystemInputProps) {
+export function SystemInput({ label, error, style, onFocus, onBlur, ...rest }: SystemInputProps) {
+  const [focused, setFocused] = useState(false);
+
   return (
     <View style={styles.wrapper}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
         placeholderTextColor={colors.textMuted}
-        style={[styles.input, error ? styles.inputError : null, style]}
+        onFocus={(e) => {
+          setFocused(true);
+          onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setFocused(false);
+          onBlur?.(e);
+        }}
+        style={[
+          styles.input,
+          focused && styles.inputFocused,
+          error ? styles.inputError : null,
+          style,
+        ]}
         {...rest}
       />
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -32,18 +47,22 @@ const styles = StyleSheet.create({
     gap: spacing.xs + 2,
   },
   label: {
-    ...typography.label,
+    ...typography.caption,
     color: colors.textSecondary,
+    fontWeight: '600',
   },
   input: {
     backgroundColor: colors.surfaceInput,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
+    borderColor: colors.borderSubtle,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md + 2,
     paddingVertical: spacing.md,
     color: colors.textPrimary,
     fontSize: 15,
+  },
+  inputFocused: {
+    borderColor: colors.systemBlue,
   },
   inputError: {
     borderColor: colors.crimsonBright,
